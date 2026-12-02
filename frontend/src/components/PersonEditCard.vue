@@ -5,7 +5,7 @@
  */
 import { onMounted, ref } from 'vue'
 import { getPerson, listClasses, updatePerson } from '@/api/diagnostic'
-import { errorMessage, SkeletonList, UiButton, UiCard, UiInput, UiSelect } from 'sk-ui'
+import { errorMessage, SkeletonList, UiButton, UiCard, UiInput, UiSelect, UiSwitch } from 'sk-ui'
 import { detailedError } from '@/utils/apiErrors'
 
 const props = defineProps({ personId: { type: [Number, String], required: true } })
@@ -92,8 +92,8 @@ async function save() {
         :hint="original.has_password ? 'Пусто — пароль не меняется.' : 'Пароль не задан: без него вход невозможен.'"
       />
       <div class="flex flex-wrap items-center gap-4">
-        <label class="flex items-center gap-2"><input v-model="form.is_student" type="checkbox" class="size-4 accent-brand-600" /> Ученик</label>
-        <label class="flex items-center gap-2"><input v-model="form.is_employee" type="checkbox" class="size-4 accent-brand-600" /> Сотрудник</label>
+        <UiSwitch v-model="form.is_student" label="Ученик" />
+        <UiSwitch v-model="form.is_employee" label="Сотрудник" />
       </div>
       <div class="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-3">
         <UiButton type="submit" variant="primary" :loading="saving">Сохранить</UiButton>

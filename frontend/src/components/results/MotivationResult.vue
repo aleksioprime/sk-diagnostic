@@ -1,9 +1,14 @@
 <script setup>
-import { UiBadge } from 'sk-ui'
+import { UiBadge, UiTable } from 'sk-ui'
 
 defineProps({ data: { type: Object, required: true } })
 
 const LEVEL_TONES = { high: 'brand', medium: 'neutral', low: 'warning' }
+const columns = [
+  { key: 'title', label: 'Шкала', primary: true },
+  { key: 'value', label: 'Баллы' },
+  { key: 'level', label: 'Уровень по нормам' },
+]
 </script>
 
 <template>
@@ -34,23 +39,11 @@ const LEVEL_TONES = { high: 'brand', medium: 'neutral', low: 'warning' }
       <h3 class="font-semibold">Интерпретация</h3>
       <p class="mt-1">{{ data.result.interpretation }}</p>
     </div>
-    <table class="w-full text-sm">
-      <thead class="text-left text-ink-muted">
-        <tr>
-          <th class="py-2 font-medium">Шкала</th>
-          <th class="py-2 font-medium">Баллы</th>
-          <th class="py-2 font-medium">Уровень по нормам</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="scale in data.scales" :key="scale.code" class="border-t border-line">
-          <td class="py-2">{{ scale.title }}</td>
-          <td class="py-2 tabular-nums">{{ scale.value }}</td>
-          <td class="py-2">
-            <UiBadge :tone="LEVEL_TONES[scale.level]">{{ scale.level_label }}</UiBadge>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <UiTable label="Шкалы мотивации" :columns="columns" :rows="data.scales ?? []" row-key="code">
+      <template #cell-value="{ row: scale }"><span class="tabular-nums">{{ scale.value }}</span></template>
+      <template #cell-level="{ row: scale }">
+        <UiBadge :tone="LEVEL_TONES[scale.level]">{{ scale.level_label }}</UiBadge>
+      </template>
+    </UiTable>
   </div>
 </template>

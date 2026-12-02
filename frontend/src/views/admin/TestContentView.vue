@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { getTestContent, saveTestContent } from '@/api/diagnostic'
-import { errorMessage, SkeletonPage, UiButton, UiCard, UiFormActions, UiInput, UiSelect, UiBreadcrumbs, useUrlQuery } from 'sk-ui'
+import { errorMessage, SkeletonPage, UiBreadcrumbs, UiButton, UiCard, UiFormActions, UiInput, UiSelect, UiSwitch, useUrlQuery } from 'sk-ui'
 import OptionsEditor from '@/components/tests/OptionsEditor.vue'
 import ScaleCard from '@/components/tests/ScaleCard.vue'
 import TestTabs from '@/components/tests/TestTabs.vue'
@@ -280,10 +280,8 @@ onBeforeRouteLeave(() => !saving.value && (!anythingDirty.value || window.confir
                 </div>
                 <OptionsEditor v-if="hasOptions(question.question_type)" v-model="question.options" :fixed="locked" />
                 <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-                  <label class="flex items-center gap-2"><input v-model="question.is_required" type="checkbox" :disabled="locked" class="size-4 accent-brand-600" /> Обязательный</label>
-                  <label v-if="hasOptions(question.question_type)" class="flex items-center gap-2">
-                    <input v-model="question.is_random" type="checkbox" :disabled="locked" class="size-4 accent-brand-600" /> Варианты в случайном порядке
-                  </label>
+                  <UiSwitch v-model="question.is_required" :disabled="locked" label="Обязательный" />
+                  <UiSwitch v-if="hasOptions(question.question_type)" v-model="question.is_random" :disabled="locked" label="Варианты в случайном порядке" />
                 </div>
                 <details class="text-sm" :open="!!question.description">
                   <summary class="cursor-pointer text-ink-muted">Дополнительно</summary>

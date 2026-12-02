@@ -100,6 +100,14 @@ class AssignmentDetail(AssignmentOut):
     attempts: list[AttemptRow]
 
 
+class AssignmentSyncIn(BaseModel):
+    class_id: int = Field(gt=0)
+
+
+class AssignmentSyncOut(AssignmentDetail):
+    added: int
+
+
 class AnswerView(BaseModel):
     question_id: int
     order: int

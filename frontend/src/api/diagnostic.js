@@ -21,7 +21,7 @@ export const listAssignments = () => get('/v1/assignments')
 export const createAssignment = (body) => post('/v1/assignments', body)
 export const getAssignment = (id) => get(`/v1/assignments/${id}`)
 export const updateAssignment = (id, body) => patch(`/v1/assignments/${id}`, body)
-export const syncAssignment = (id) => post(`/v1/assignments/${id}/sync`)
+export const syncAssignment = (id, classId) => post(`/v1/assignments/${id}/sync`, classId == null ? undefined : { class_id: classId })
 export const addStudents = (id, personIds) => post(`/v1/assignments/${id}/students`, { person_ids: personIds })
 export const recalculateAssignment = (id) => post(`/v1/assignments/${id}/recalculate`)
 export const exportUrl = (id) => `/api/v1/assignments/${id}/export.xlsx`

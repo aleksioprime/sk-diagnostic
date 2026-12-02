@@ -5,13 +5,17 @@ import secrets
 import string
 from collections import Counter
 from io import BytesIO
+from uuid import UUID
 
 from fastapi import HTTPException, status
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
-from sk_common.people.models import Person, StudyClass, User
-from sqlalchemy import func, select
+from sk_common.people.models import PERSON_SOURCE_SKOLSTREAM, Person, StudyClass, User
+from sk_common.people.service import apply_directory
+from sk_common.skolstream import SkolstreamClient, SkolstreamError
+from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.attempts.models import STATUS_ASSIGNED, Assignment, Attempt
@@ -25,13 +29,13 @@ def not_found(message: str) -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, message)
 
 
-async def class_students(db: AsyncSession, class_id: int) -> list[Person]:
-    rows = await db.scalars(
-        select(Person)
-        .where(Person.class_id == class_id, Person.is_active.is_(True), Person.is_student.is_(True))
-        .order_by(Person.last_name, Person.first_name)
+async def class_student_ids(db: AsyncSession, class_id: int, roster: list[UUID] | None = None) -> list[int]:
+    query = select(Person.id).where(
+        Person.class_id == class_id, Person.is_active.is_(True), Person.is_student.is_(True)
     )
-    return list(rows.unique())
+    if roster is not None:
+        query = query.where(or_(Person.source != PERSON_SOURCE_SKOLSTREAM, Person.skolstream_id.in_(roster)))
+    return list(await db.scalars(query))
 
 
 async def _new_token(db: AsyncSession) -> str:
@@ -59,27 +63,62 @@ async def create_assignment(db: AsyncSession, user: User, test_id: int, class_id
     )
     db.add(assignment)
     await db.flush()
-    await add_students(db, assignment, [p.id for p in await class_students(db, study_class.id)])
+    await add_students(db, assignment, await class_student_ids(db, study_class.id))
     return assignment
 
 
 async def add_students(db: AsyncSession, assignment: Assignment, person_ids: list[int]) -> int:
     """Попытки для учеников, которых ещё нет в выдаче. Возвращает, сколько добавлено."""
-    existing = set(await db.scalars(select(Attempt.person_id).where(Attempt.assignment_id == assignment.id)))
-    added = 0
-    for person_id in dict.fromkeys(person_ids):
-        if person_id not in existing:
-            db.add(Attempt(assignment_id=assignment.id, person_id=person_id))
-            added += 1
-    await db.flush()
-    return added
-
-
-async def sync_class(db: AsyncSession, assignment: Assignment) -> int:
-    """Новые ученики класса (пришли после выдачи) получают свою попытку."""
-    if assignment.class_id is None:
+    if not person_ids:
         return 0
-    return await add_students(db, assignment, [p.id for p in await class_students(db, assignment.class_id)])
+    rows = await db.scalars(
+        insert(Attempt)
+        .values([{'assignment_id': assignment.id, 'person_id': person_id} for person_id in sorted(set(person_ids))])
+        .on_conflict_do_nothing(index_elements=[Attempt.assignment_id, Attempt.person_id])
+        .returning(Attempt.id)
+    )
+    return len(rows.all())
+
+
+async def sync_class(
+    db: AsyncSession, assignment: Assignment, study_class: StudyClass, skolstream: SkolstreamClient
+) -> int:
+    roster = None
+    if study_class.skolstream_id:
+        try:
+            directory = await skolstream.fetch_directory()
+            classes, users = directory['classes'], directory['users']
+            if not isinstance(classes, list) or not isinstance(users, list):
+                raise ValueError('Некорректный формат справочника')
+        except (SkolstreamError, KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY, 'Не удалось получить состав класса из SkolStream. Попробуйте ещё раз.'
+            ) from exc
+
+        external_id = str(study_class.skolstream_id)
+        if not any(str(item['id']) == external_id for item in classes):
+            raise HTTPException(status.HTTP_409_CONFLICT, 'Класс не найден в справочнике SkolStream')
+        # Первый класс в выгрузке считается текущим, следующие относятся к предыдущим годам.
+        students = [
+            item
+            for item in users
+            if item.get('is_student')
+            and item.get('is_active', True)
+            and str((item.get('class_ids') or [None])[0]) == external_id
+        ]
+        roster = [UUID(str(item['id'])) for item in students]
+        # Запросы для разных выдач одного класса могут обновлять одних и тех же людей.
+        await db.scalar(select(StudyClass.id).where(StudyClass.id == study_class.id).with_for_update(key_share=True))
+        await apply_directory(db, {'users': students}, full=False)
+
+    if assignment.class_id is None:
+        unlinked = await db.scalar(
+            select(Assignment.id).where(Assignment.id == assignment.id, Assignment.class_id.is_(None)).with_for_update()
+        )
+        if unlinked is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, 'К выдаче уже привязали класс. Обновите страницу.')
+        assignment.study_class = study_class
+    return await add_students(db, assignment, await class_student_ids(db, study_class.id, roster))
 
 
 async def remove_attempt(db: AsyncSession, attempt: Attempt) -> None:

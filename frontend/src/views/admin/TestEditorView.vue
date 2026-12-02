@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { getAdminTest, getSampleInput, patchAdminTest, runTestScript, saveTestScript } from '@/api/diagnostic'
-import { errorMessage, SkeletonPage, UiButton, UiFormActions, UiSelect, UiBreadcrumbs } from 'sk-ui'
+import { errorMessage, SkeletonPage, UiBreadcrumbs, UiButton, UiFormActions, UiSelect, UiSwitch } from 'sk-ui'
 import CodeEditor from '@/components/CodeEditor.vue'
 import TestTabs from '@/components/tests/TestTabs.vue'
 
@@ -126,13 +126,17 @@ async function save() {
   }
 }
 
-async function toggleBirthDate(event) {
+const savingBirthDate = ref(false)
+
+async function toggleBirthDate(value) {
   error.value = ''
+  savingBirthDate.value = true
   try {
-    test.value = await patchAdminTest(route.params.id, { needs_birth_date: event.target.checked })
+    test.value = await patchAdminTest(route.params.id, { needs_birth_date: value })
   } catch (e) {
-    event.target.checked = test.value.needs_birth_date
     error.value = errorMessage(e)
+  } finally {
+    savingBirthDate.value = false
   }
 }
 
@@ -162,10 +166,13 @@ onBeforeRouteLeave(() => !saving.value && (!dirty.value || window.confirm('Ск�
       Вопросов: {{ test.questions_count }} · выдач: {{ test.assignments_count }}
     </p>
     <TestTabs :id="route.params.id" class="mt-4" />
-    <label class="mt-4 flex items-center gap-2 text-sm">
-      <input type="checkbox" :checked="test.needs_birth_date" class="size-4 accent-brand-600" @change="toggleBirthDate" />
-      Перед началом ученик указывает дату рождения (нужен возраст)
-    </label>
+    <UiSwitch
+      :model-value="test.needs_birth_date"
+      :loading="savingBirthDate"
+      label="Перед началом ученик указывает дату рождения"
+      class="mt-4"
+      @update:model-value="toggleBirthDate"
+    />
 
     <p v-if="error" role="alert" class="mt-4 rounded-control bg-red-100 px-3 py-2 text-sm text-red-800">{{ error }}</p>
     <p v-if="notice" role="status" class="mt-4 rounded-control bg-brand-50 px-3 py-2 text-sm text-brand-700">{{ notice }}</p>
@@ -200,10 +207,7 @@ onBeforeRouteLeave(() => !saving.value && (!dirty.value || window.confirm('Ск�
     <section class="mt-6" aria-live="polite">
       <div class="flex flex-wrap items-center gap-3">
         <h2 class="font-semibold">Результат</h2>
-        <label class="flex items-center gap-2 text-sm">
-          <input v-model="live" type="checkbox" class="size-4 accent-brand-600" />
-          Проверять на лету
-        </label>
+        <UiSwitch v-model="live" label="Проверять на лету" />
         <UiButton size="sm" :loading="running" :disabled="!!inputError" @click="check">Запустить</UiButton>
         <span v-if="run?.duration_ms" class="text-sm text-ink-muted">{{ run.duration_ms }} мс</span>
       </div>

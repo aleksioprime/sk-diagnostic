@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { errorMessage, SkeletonTable, UiBadge, UiButton, UiCard, UiInput, UiSelect, useUrlQuery } from 'sk-ui'
+import { errorMessage, SkeletonTable, UiBadge, UiButton, UiCard, UiInput, UiSelect, UiSwitch, UiTable, useUrlQuery } from 'sk-ui'
 import { createUser, fetchPersons, fetchSyncRuns, fetchUsers, setPersonAdmin, startSync, updateUser } from '@/api/people'
 import { updatePerson } from '@/api/diagnostic'
 import PersonEditCard from '@/components/PersonEditCard.vue'
@@ -23,6 +23,21 @@ const kinds = [
   { value: 'student', label: 'Ученики' },
   { value: 'employee', label: 'Сотрудники' },
   { value: 'external', label: 'Внешние' },
+]
+const personColumns = [
+  { key: 'name', label: 'ФИО', primary: true },
+  { key: 'kind', label: 'Тип' },
+  { key: 'group', label: 'Класс или подразделение' },
+  { key: 'email', label: 'Email' },
+  { key: 'admin', label: 'Администратор', fullWidth: true, mobileLabel: false },
+]
+const userColumns = [
+  { key: 'email', label: 'Email', primary: true },
+  { key: 'person', label: 'Персона' },
+  { key: 'last_login', label: 'Последний вход' },
+  { key: 'roles', label: 'Роли', fullWidth: true, mobileLabel: false },
+  { key: 'password', label: 'Пароль' },
+  { key: 'access', label: 'Доступ' },
 ]
 const { route, setQuery } = useUrlQuery()
 const tab = computed({
@@ -88,23 +103,31 @@ async function runSync(mode) {
   }
 }
 
-async function toggle(user, field) {
+const updatingUsers = ref(new Set())
+const updatingPersons = ref(new Set())
+
+async function changeUser(user, field, value) {
+  updatingUsers.value.add(user.id)
   error.value = ''
   try {
-    Object.assign(user, await updateUser(user.id, { [field]: !user[field] }))
+    Object.assign(user, await updateUser(user.id, { [field]: value }))
   } catch (e) {
     error.value = errorMessage(e)
+  } finally {
+    updatingUsers.value.delete(user.id)
   }
 }
 
 // Права человеку из справочника до его первого входа: учётная запись создаётся по email из SkolStream
 async function togglePersonAdmin(person, value) {
+  updatingPersons.value.add(person.id)
   error.value = ''
   try {
     Object.assign(person, await setPersonAdmin(person.id, value))
   } catch (e) {
     error.value = errorMessage(e)
-    await load()
+  } finally {
+    updatingPersons.value.delete(person.id)
   }
 }
 
@@ -116,6 +139,13 @@ function personAdminLocked(person) {
 }
 
 const newUser = ref({ email: '', full_name: '', password: '', is_employee: true, is_student: false, is_superuser: false })
+const newUserRole = computed({
+  get: () => newUser.value.is_employee ? 'employee' : newUser.value.is_student ? 'student' : 'external',
+  set: (value) => {
+    newUser.value.is_employee = value === 'employee'
+    newUser.value.is_student = value === 'student'
+  },
+})
 const creating = ref(false)
 const notice = ref('')
 const passwordFor = ref(null)
@@ -154,6 +184,7 @@ async function create() {
 }
 
 async function setPassword(user) {
+  updatingUsers.value.add(user.id)
   error.value = ''
   notice.value = ''
   try {
@@ -163,15 +194,8 @@ async function setPassword(user) {
     newPassword.value = ''
   } catch (e) {
     error.value = errorMessage(e)
-  }
-}
-
-async function setEmployee(user, value) {
-  error.value = ''
-  try {
-    Object.assign(user, await updateUser(user.id, { is_employee: value }))
-  } catch (e) {
-    error.value = errorMessage(e)
+  } finally {
+    updatingUsers.value.delete(user.id)
   }
 }
 
@@ -196,7 +220,7 @@ onMounted(loadSync)
       <div class="flex flex-wrap items-center gap-3">
         <UiButton :loading="syncing" @click="runSync('incremental')">Обновить изменения</UiButton>
         <UiButton variant="ghost" :disabled="syncing" @click="runSync('full')">Полная выгрузка</UiButton>
-        <span class="text-sm text-ink-muted">Автоматически каждую ночь в 3:00</span>
+        <span class="text-sm text-ink-muted">Изменения каждые 10 минут, полная выгрузка ночью</span>
       </div>
       <p v-if="syncError" role="alert" class="mt-3 text-sm text-red-700">{{ syncError }}</p>
       <ul v-if="syncRuns.length" class="mt-4 grid gap-2 text-sm">
@@ -214,38 +238,42 @@ onMounted(loadSync)
 
     <UiCard>
       <template #title>Новый пользователь</template>
-      <form class="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="create">
+      <form class="grid items-start gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="create">
         <UiInput v-model="newUser.email" label="Email" type="email" required />
         <UiInput v-model="newUser.full_name" label="ФИО" />
         <UiInput v-model="newUser.password" :label="newUser.is_student ? 'Пароль' : 'Пароль (необязательно)'" type="text" minlength="8" :required="newUser.is_student" autocomplete="off" />
-        <div class="flex flex-wrap items-end gap-3">
-          <label class="flex h-10 items-center gap-2"><input v-model="newUser.is_employee" type="checkbox" class="size-4 accent-brand-600" @change="newUser.is_student = false" /> Сотрудник</label>
-          <label class="flex h-10 items-center gap-2"><input v-model="newUser.is_student" type="checkbox" class="size-4 accent-brand-600" @change="newUser.is_employee = false" /> Ученик</label>
-          <label class="flex h-10 items-center gap-2"><input v-model="newUser.is_superuser" type="checkbox" class="size-4 accent-brand-600" /> Админ</label>
+        <div class="grid min-w-0 gap-1.5">
+          <span id="new-user-role" class="font-medium">Тип пользователя</span>
+          <UiSelect v-model="newUserRole" aria-labelledby="new-user-role" class="w-full">
+            <option value="employee">Сотрудник</option>
+            <option value="student">Ученик</option>
+            <option value="external">Внешний участник</option>
+          </UiSelect>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3 sm:col-span-2 lg:col-span-4">
+          <UiSwitch v-model="newUser.is_superuser" label="Администратор" />
           <UiButton type="submit" variant="primary" :loading="creating">Создать</UiButton>
         </div>
       </form>
-      <p class="mt-3 text-sm text-ink-muted">Сотрудников в психологическую службу добавляет администратор в разделе «Психологи». Пароль нужен, пока не настроена отправка писем. Ученика не из SkolStream психолог добавляет в выдачу поиском; войти он может по паролю. Данные внешних людей меняются по клику на имя в списке.</p>
+      <p class="mt-3 text-sm text-ink-muted">Сотрудников в психологическую службу добавляет администратор в разделе «Психологи». Пароль нужен, пока не настроена отправка писем. Ученика не из SkolStream психолог добавляет в выдачу поиском. Такой ученик входит по паролю. Данные внешних людей меняются по клику на имя в списке.</p>
     </UiCard>
 
     <p v-if="notice" role="status" class="rounded-control bg-green-100 px-4 py-3 text-green-800">{{ notice }}</p>
 
     <div class="flex flex-wrap items-center gap-3">
-      <div class="flex rounded-control border border-line bg-surface p-1 text-sm" role="tablist">
-        <button
+      <div class="flex flex-wrap gap-1" role="group" aria-label="Список людей">
+        <UiButton
           v-for="item in [{ id: 'persons', label: 'Персоны' }, { id: 'users', label: 'Учётные записи' }]"
           :key="item.id"
-          role="tab"
-          type="button"
-          :aria-selected="tab === item.id"
-          class="rounded-[8px] px-3 py-1.5"
-          :class="tab === item.id ? 'bg-brand-100 text-brand-700' : 'text-ink-muted hover:text-ink'"
+          size="sm"
+          :variant="tab === item.id ? 'primary' : 'secondary'"
+          :aria-pressed="tab === item.id"
           @click="tab = item.id"
         >
           {{ item.label }}
-        </button>
+        </UiButton>
       </div>
-      <UiInput v-model="search" type="search" placeholder="Фамилия или email" aria-label="Поиск" class="min-w-0 flex-1 sm:max-w-xs" />
+      <UiInput v-model="search" type="search" placeholder="Фамилия или email" aria-label="Поиск" class="min-w-0 basis-full sm:flex-1 sm:max-w-xs" />
       <UiSelect v-if="tab === 'persons'" v-model="kind" aria-label="Тип">
         <option v-for="item in kinds" :key="item.value" :value="item.value">{{ item.label }}</option>
       </UiSelect>
@@ -256,99 +284,85 @@ onMounted(loadSync)
 
     <PersonEditCard v-if="editing" :key="editing" :person-id="editing" @saved="personSaved" @cancel="editing = null" />
 
-    <div class="overflow-x-auto rounded-card border border-line bg-surface" :aria-busy="loading">
+    <div :aria-busy="loading">
       <SkeletonTable v-if="loading && !page.items.length" :rows="6" :columns="5" />
-      <table v-if="tab === 'persons'" class="w-full text-sm">
-        <thead class="bg-canvas text-left text-xs text-ink-muted">
-          <tr><th class="px-4 py-2">ФИО</th><th class="px-4 py-2">Тип</th><th class="px-4 py-2">Класс или подразделение</th><th class="px-4 py-2">Email</th><th class="px-4 py-2">Администратор</th></tr>
-        </thead>
-        <tbody>
-          <tr v-for="person in page.items" :key="person.id" class="border-t border-line" :class="{ 'opacity-50': !person.is_active }">
-            <td class="px-4 py-2 font-medium">
-              <button v-if="person.is_external" type="button" class="text-left text-brand-700 hover:underline" title="Изменить данные" @click="editing = person.id">
-                {{ person.full_name || person.email || 'Без имени' }}
-              </button>
-              <template v-else>{{ person.full_name || '—' }}</template>
-            </td>
-            <td class="px-4 py-2">
-              <div class="flex flex-wrap gap-1">
-                <UiBadge v-if="person.is_student" tone="brand">ученик</UiBadge>
-                <UiBadge v-if="person.is_employee" tone="success">сотрудник</UiBadge>
-                <UiBadge v-if="person.is_external">внешний</UiBadge>
-                <UiBadge v-if="!person.is_active" tone="danger">неактивен</UiBadge>
-              </div>
-            </td>
-            <td class="px-4 py-2">{{ person.study_class?.name || person.departments.map((d) => d.name).join(', ') || person.organization || '—' }}</td>
-            <td class="px-4 py-2 text-ink-muted">{{ person.email || '—' }}</td>
-            <td class="px-4 py-2">
-              <input
-                type="checkbox"
-                :checked="person.is_superuser"
-                :disabled="!!personAdminLocked(person)"
-                :title="personAdminLocked(person) || 'Права администратора сервиса'"
-                :aria-label="`Администратор: ${person.full_name || person.email}`"
-                @change="togglePersonAdmin(person, $event.target.checked)"
-              />
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <table v-else class="w-full text-sm">
-        <thead class="bg-canvas text-left text-xs text-ink-muted">
-          <tr>
-            <th class="px-4 py-2">Email</th><th class="px-4 py-2">Персона</th><th class="px-4 py-2">Последний вход</th>
-            <th class="px-4 py-2">Сотрудник</th><th class="px-4 py-2">Администратор</th><th class="px-4 py-2">Пароль</th><th class="px-4 py-2">Доступ</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="user in page.items" :key="user.id" class="border-t border-line">
-            <td class="px-4 py-2 font-medium">
-              <button v-if="user.person?.is_external" type="button" class="text-left text-brand-700 hover:underline" title="Изменить данные" @click="editing = user.person.id">
-                {{ user.email }}
-              </button>
-              <template v-else>{{ user.email }}</template>
-            </td>
-            <td class="px-4 py-2">{{ user.person?.full_name || '—' }}</td>
-            <td class="px-4 py-2 text-ink-muted">{{ formatDate(user.last_login_at) }}</td>
-            <td class="px-4 py-2">
-              <input
-                type="checkbox"
-                :checked="!!user.person?.is_employee"
-                :aria-label="`Сотрудник: ${user.email}`"
-                @change="setEmployee(user, $event.target.checked)"
-              />
-            </td>
-            <td class="px-4 py-2">
-              <input
-                type="checkbox"
-                :checked="user.is_superuser"
-                :disabled="user.id === auth.user?.id"
-                :aria-label="`Администратор: ${user.email}`"
-                @change="toggle(user, 'is_superuser')"
-              />
-            </td>
-            <td class="px-4 py-2">
-              <form v-if="passwordFor === user.id" class="flex items-center gap-1" @submit.prevent="setPassword(user)">
-                <UiInput v-model="newPassword" minlength="8" required autocomplete="off" aria-label="Новый пароль" class="w-32" />
-                <UiButton size="sm" type="submit">OK</UiButton>
-              </form>
-              <button v-else type="button" class="text-brand-700 hover:underline" @click="(passwordFor = user.id), (newPassword = '')">
-                {{ user.has_password ? 'Сменить' : 'Задать' }}
-              </button>
-            </td>
-            <td class="px-4 py-2">
-              <UiButton size="sm" variant="ghost" :disabled="user.id === auth.user?.id" @click="toggle(user, 'is_active')">
-                {{ user.is_active ? 'Отключить' : 'Включить' }}
-              </UiButton>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <p v-if="!loading && !page.items.length" class="px-4 py-8 text-center text-ink-muted">
-        {{ search ? 'Никого не нашли. Измените запрос.' : 'Пока пусто. Запустите синхронизацию со SkolStream.' }}
+      <p v-else-if="!page.items.length" class="rounded-card border border-line bg-surface px-4 py-8 text-center text-ink-muted">
+        {{ search || kind ? 'Никого не нашли. Измените фильтры.' : 'Пока пусто. Запустите синхронизацию со SkolStream.' }}
       </p>
+      <UiTable v-else-if="tab === 'persons'" label="Персоны" :columns="personColumns" :rows="page.items">
+        <template #cell-name="{ row: person }">
+          <button v-if="person.is_external" type="button" class="text-left font-medium text-brand-700 hover:underline" title="Изменить данные" @click="editing = person.id">
+            {{ person.full_name || person.email || 'Без имени' }}
+          </button>
+          <span v-else class="font-medium">{{ person.full_name || '-' }}</span>
+        </template>
+        <template #cell-kind="{ row: person }">
+          <div class="flex flex-wrap gap-1">
+            <UiBadge v-if="person.is_student" tone="brand">ученик</UiBadge>
+            <UiBadge v-if="person.is_employee" tone="success">сотрудник</UiBadge>
+            <UiBadge v-if="person.is_external">внешний</UiBadge>
+            <UiBadge v-if="!person.is_active" tone="danger">неактивен</UiBadge>
+          </div>
+        </template>
+        <template #cell-group="{ row: person }">
+          {{ person.study_class?.name || person.departments.map((d) => d.name).join(', ') || person.organization || '-' }}
+        </template>
+        <template #cell-email="{ row: person }">{{ person.email || '-' }}</template>
+        <template #cell-admin="{ row: person }">
+          <UiSwitch
+            :model-value="person.is_superuser"
+            label="Администратор"
+            :disabled="!!personAdminLocked(person)"
+            :loading="updatingPersons.has(person.id)"
+            :title="personAdminLocked(person) || 'Права администратора сервиса'"
+            class="whitespace-nowrap"
+            @update:model-value="togglePersonAdmin(person, $event)"
+          />
+        </template>
+      </UiTable>
+      <UiTable v-else label="Учётные записи" :columns="userColumns" :rows="page.items">
+        <template #cell-email="{ row: user }">
+          <button v-if="user.person?.is_external" type="button" class="text-left font-medium text-brand-700 hover:underline" title="Изменить данные" @click="editing = user.person.id">
+            {{ user.email }}
+          </button>
+          <span v-else class="font-medium">{{ user.email }}</span>
+        </template>
+        <template #cell-person="{ row: user }">{{ user.person?.full_name || '-' }}</template>
+        <template #cell-last_login="{ row: user }">{{ formatDate(user.last_login_at) }}</template>
+        <template #cell-roles="{ row: user }">
+          <div class="flex flex-wrap gap-x-4 md:grid md:justify-items-start">
+            <UiSwitch
+              :model-value="!!user.person?.is_employee"
+              label="Сотрудник"
+              :loading="updatingUsers.has(user.id)"
+              class="whitespace-nowrap"
+              @update:model-value="changeUser(user, 'is_employee', $event)"
+            />
+            <UiSwitch
+              :model-value="user.is_superuser"
+              label="Администратор"
+              :disabled="user.id === auth.user?.id"
+              :loading="updatingUsers.has(user.id)"
+              class="whitespace-nowrap"
+              @update:model-value="changeUser(user, 'is_superuser', $event)"
+            />
+          </div>
+        </template>
+        <template #cell-password="{ row: user }">
+          <form v-if="passwordFor === user.id" class="grid gap-1" @submit.prevent="setPassword(user)">
+            <UiInput v-model="newPassword" minlength="8" required autocomplete="off" aria-label="Новый пароль" :disabled="updatingUsers.has(user.id)" />
+            <UiButton size="sm" type="submit" class="justify-self-start" :loading="updatingUsers.has(user.id)">OK</UiButton>
+          </form>
+          <UiButton v-else size="sm" variant="ghost" class="whitespace-nowrap" @click="(passwordFor = user.id), (newPassword = '')">
+            {{ user.has_password ? 'Сменить' : 'Задать' }}
+          </UiButton>
+        </template>
+        <template #cell-access="{ row: user }">
+          <UiButton size="sm" variant="ghost" class="whitespace-nowrap" :disabled="user.id === auth.user?.id || updatingUsers.has(user.id)" @click="changeUser(user, 'is_active', !user.is_active)">
+            {{ user.is_active ? 'Отключить' : 'Включить' }}
+          </UiButton>
+        </template>
+      </UiTable>
     </div>
 
     <div v-if="page.total > PAGE" class="flex items-center gap-3 text-sm">

@@ -53,8 +53,8 @@ describe('страница скрипта расчёта', () => {
 
   it('проверка на лету включена сразу', async () => {
     const wrapper = await open()
-    const toggle = wrapper.findAll('label').find((l) => l.text().includes('Проверять на лету')).find('input')
-    expect(toggle.element.checked).toBe(true)
+    const toggle = wrapper.findAll('[role="switch"]').find((item) => item.text().includes('Проверять на лету'))
+    expect(toggle.attributes('aria-checked')).toBe('true')
   })
 
   it('запускает скрипт на лету и один раз после паузы в наборе', async () => {
