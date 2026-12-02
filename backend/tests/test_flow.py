@@ -1,11 +1,17 @@
 """Выдача классу, прохождение учеником, расчёт, результаты и права."""
 
+from asyncio import gather
 from io import BytesIO
+from uuid import UUID
 
 import pytest
 from openpyxl import load_workbook
-from sk_common.testing import login_as
+from sk_common.people.models import PERSON_SOURCE_SKOLSTREAM, Person
+from sk_common.skolstream import SkolstreamError
+from sk_common.testing import CLASS_ID, STUDENT_ID, login_as
+from sqlalchemy import select
 
+from app.modules.attempts.models import Assignment
 from tests.conftest import other_client
 from tests.helpers import login_psychologist, login_student, motivation_test, ranking_test, school_class
 
@@ -126,8 +132,6 @@ async def test_new_students_and_removal(db, client):
     study_class, students = await school_class(db, students=2)
     assignment = await _assign(db, client, test, study_class)
 
-    from sk_common.people.models import Person
-
     db.add(Person(last_name='Новенький', first_name='Тест', is_student=True, class_id=study_class.id))
     await db.commit()
     synced = (await client.post(f'/api/v1/assignments/{assignment["id"]}/sync')).json()
@@ -147,6 +151,72 @@ async def test_new_students_and_removal(db, client):
     async with other_client(client) as pupil:
         await login_student(db, pupil, students[1])
         assert (await pupil.get('/api/v1/my/attempts')).json() == []
+
+
+async def test_sync_class_fetches_new_student_from_skolstream(db, client, skolstream):
+    await login_psychologist(db, client)
+    test = await ranking_test(db)
+    study_class, students = await school_class(db, students=1)
+    study_class.skolstream_id = UUID(CLASS_ID)
+    await db.commit()
+    assignment = await _assign(db, client, test, study_class)
+    attempt_id = assignment['attempts'][0]['id']
+    async with other_client(client) as pupil:
+        await login_student(db, pupil, students[0])
+        assert (await pupil.post(f'/api/v1/my/attempts/{attempt_id}/start', json={})).status_code == 200
+
+    gone_id = '4f6b2c1e-0000-4000-8000-000000000003'
+    db.add(
+        Person(skolstream_id=UUID(gone_id), source=PERSON_SOURCE_SKOLSTREAM, is_student=True, class_id=study_class.id)
+    )
+    await db.commit()
+    skolstream.directory['users'].append(
+        {'id': gone_id, 'is_student': True, 'class_ids': ['7a1d0c55-0000-4000-8000-000000000011', CLASS_ID]}
+    )
+
+    url = f'/api/v1/assignments/{assignment["id"]}/sync'
+    responses = await gather(client.post(url), client.post(url))
+    assert all(response.status_code == 200 for response in responses), [response.text for response in responses]
+    reused, result = sorted((response.json() for response in responses), key=lambda response: response['added'])
+    assert reused['added'] == 0 and result['added'] == 1
+    assert result['total'] == 2 and result['in_progress'] == 1
+    assert next(a for a in result['attempts'] if a['id'] == attempt_id)['status'] == 'in_progress'
+    assert skolstream.requested_since == [None, None]
+
+    newcomer = await db.scalar(select(Person).where(Person.skolstream_id == UUID(STUDENT_ID)))
+    assert newcomer.class_id == study_class.id
+    async with other_client(client) as pupil:
+        await login_student(db, pupil, newcomer)
+        mine = (await pupil.get('/api/v1/my/attempts')).json()
+        assert [attempt['id'] for attempt in mine] == [a['id'] for a in result['attempts'] if a['id'] != attempt_id]
+
+
+async def test_imported_assignment_can_link_class_after_skolstream_recovers(db, client, skolstream, monkeypatch):
+    await login_psychologist(db, client)
+    test = await ranking_test(db)
+    study_class, _ = await school_class(db, students=0)
+    study_class.skolstream_id = UUID(CLASS_ID)
+    assignment = Assignment(test_id=test.id, title='Перенесённая выдача')
+    db.add(assignment)
+    await db.commit()
+    url = f'/api/v1/assignments/{assignment.id}'
+
+    async def unavailable():
+        raise SkolstreamError('SkolStream недоступен')
+
+    assert (await client.post(f'{url}/sync')).status_code == 400
+    body = {'class_id': study_class.id}
+    with monkeypatch.context() as patch:
+        patch.setattr(skolstream, 'fetch_directory', unavailable)
+        assert (await client.post(f'{url}/sync', json=body)).status_code == 502
+    assert (await client.get(url)).json()['class_id'] is None
+
+    linked = await client.post(f'{url}/sync', json=body)
+    assert linked.status_code == 200, linked.text
+    assert linked.json()['class_id'] == study_class.id
+    assert linked.json()['class_name'] == study_class.name
+    assert linked.json()['added'] == 1
+    assert (await client.post(f'{url}/sync', json={'class_id': study_class.id + 1})).status_code == 409
 
 
 async def test_access_rules(db, client):

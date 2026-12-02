@@ -26,13 +26,15 @@ vi.mock('@/api/people', () => ({
 }))
 
 async function openForm() {
-  const wrapper = mount(PeopleView)
+  const wrapper = mount(PeopleView, { attachTo: document.body })
   await flushPromises()
   const form = wrapper.findAll('form').find((f) => f.text().includes('Создать'))
   const [email, , password] = form.findAll('input')
   await email.setValue('guest@example.org')
-  const student = form.findAll('label').find((l) => l.text().includes('Ученик')).find('input')
-  await student.setValue(true)
+  await form.get('[aria-labelledby="new-user-role"]').trigger('click')
+  const student = [...document.querySelectorAll('[role="option"]')].find((item) => item.textContent.trim() === 'Ученик')
+  student.click()
+  await flushPromises()
   return { wrapper, form, password }
 }
 
@@ -46,15 +48,17 @@ describe('новый ученик не из SkolStream', () => {
     await flushPromises()
     expect(createUser).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Задайте пароль')
+    wrapper.unmount()
   })
 
   it('с паролем создаётся и отмечается учеником', async () => {
-    const { form, password } = await openForm()
+    const { wrapper, form, password } = await openForm()
     await password.setValue('fixture-pass-123')
     await form.trigger('submit')
     await flushPromises()
     expect(createUser.mock.calls[0][0]).toMatchObject({ email: 'guest@example.org', password: 'fixture-pass-123', is_employee: false })
     expect(updatePerson).toHaveBeenCalledWith(9, { is_student: true })
+    wrapper.unmount()
   })
 })
 

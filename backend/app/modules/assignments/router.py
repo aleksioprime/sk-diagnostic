@@ -4,12 +4,13 @@ from datetime import date
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sk_common.audit import record
 from sk_common.deps import AdminUser, Db
 from sk_common.people.models import PERSON_SOURCE_SKOLSTREAM, AcademicYear, Person, StudyClass, User
 from sk_common.people.service import ensure_user, normalize_email
 from sk_common.security import hash_password
+from sk_common.skolstream import SkolstreamClient, get_skolstream_client
 from sqlalchemy import func, or_, select
 
 from app.modules.assignments import service
@@ -20,6 +21,8 @@ from app.modules.assignments.schemas import (
     AssignmentIn,
     AssignmentOut,
     AssignmentPatch,
+    AssignmentSyncIn,
+    AssignmentSyncOut,
     AttemptDetail,
     AttemptRow,
     BirthDateIn,
@@ -300,13 +303,29 @@ async def update_assignment(
 
 
 @router.post(
-    '/assignments/{assignment_id}/sync', response_model=AssignmentDetail, summary='Добавить новых учеников класса'
+    '/assignments/{assignment_id}/sync', response_model=AssignmentSyncOut, summary='Добавить новых учеников класса'
 )
-async def sync_class(assignment_id: int, db: Db, _: PsychologistUser) -> AssignmentDetail:
+async def sync_class(
+    assignment_id: int,
+    db: Db,
+    user: PsychologistUser,
+    skolstream: Annotated[SkolstreamClient, Depends(get_skolstream_client)],
+    payload: AssignmentSyncIn | None = None,
+) -> AssignmentSyncOut:
     assignment = await _assignment(db, assignment_id)
-    await service.sync_class(db, assignment)
+    study_class = assignment.study_class
+    if study_class is None:
+        if payload is None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Выберите класс для этой выдачи')
+        study_class = await db.get(StudyClass, payload.class_id)
+        if study_class is None or not study_class.is_active:
+            raise service.not_found('Класс не найден')
+    elif payload is not None and payload.class_id != study_class.id:
+        raise HTTPException(status.HTTP_409_CONFLICT, 'К выдаче уже привязан другой класс')
+    added = await service.sync_class(db, assignment, study_class, skolstream)
+    record(db, 'assignment.sync', 'assignment', assignment.id, user.id, class_id=study_class.id, added=added)
     await db.commit()
-    return await _detail(db, assignment)
+    return AssignmentSyncOut(**(await _detail(db, assignment)).model_dump(), added=added)
 
 
 @router.post('/assignments/{assignment_id}/students', response_model=AssignmentDetail, summary='Добавить учеников')
