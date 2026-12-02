@@ -1,10 +1,21 @@
 """Выдачи методик классам, попытки учеников, ответы и рассчитанные результаты."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 from sk_common.db import Base, IdMixin, TimestampMixin
 from sk_common.people.models import Person, StudyClass
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -22,12 +33,20 @@ class Assignment(IdMixin, TimestampMixin, Base):
     """Выдача методики: обычно классу целиком, каждому ученику — своя попытка."""
 
     __tablename__ = 'assignments'
+    __table_args__ = (
+        CheckConstraint(
+            'guest_name_policy is null or (class_id is null and public_token is not null '
+            "and guest_name_policy in ('hidden', 'optional', 'required'))",
+            name='guest_policy',
+        ),
+    )
 
     test_id: Mapped[int] = mapped_column(ForeignKey('tests.id', ondelete='RESTRICT'), index=True)
     title: Mapped[str] = mapped_column(String(500))
     class_id: Mapped[int | None] = mapped_column(ForeignKey('classes.id', ondelete='SET NULL'))
     # Токен из NocoBase: ссылки старых выдач
     public_token: Mapped[str | None] = mapped_column(String(64), unique=True)
+    guest_name_policy: Mapped[str | None] = mapped_column(String(10))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default='true')
     closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
@@ -38,10 +57,17 @@ class Assignment(IdMixin, TimestampMixin, Base):
 
 class Attempt(IdMixin, TimestampMixin, Base):
     __tablename__ = 'attempts'
-    __table_args__ = (UniqueConstraint('assignment_id', 'person_id'),)
+    __table_args__ = (
+        UniqueConstraint('assignment_id', 'person_id'),
+        CheckConstraint('(person_id is null) <> (guest_key_hash is null)', name='participant'),
+    )
 
     assignment_id: Mapped[int] = mapped_column(ForeignKey('assignments.id', ondelete='CASCADE'), index=True)
-    person_id: Mapped[int] = mapped_column(ForeignKey('persons.id', ondelete='CASCADE'), index=True)
+    person_id: Mapped[int | None] = mapped_column(ForeignKey('persons.id', ondelete='CASCADE'), index=True)
+    guest_key_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    guest_name: Mapped[str | None] = mapped_column(String(300))
+    guest_birth_date: Mapped[date | None] = mapped_column(Date)
+    guest_gender: Mapped[str | None] = mapped_column(String(10))
     status: Mapped[str] = mapped_column(String(20), default=STATUS_ASSIGNED, server_default=STATUS_ASSIGNED)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -49,13 +75,21 @@ class Attempt(IdMixin, TimestampMixin, Base):
     duration: Mapped[int | None] = mapped_column(Integer)
 
     assignment: Mapped[Assignment] = relationship(lazy='joined')
-    person: Mapped[Person] = relationship(lazy='joined')
+    person: Mapped[Person | None] = relationship(lazy='joined')
     answers: Mapped[list['Answer']] = relationship(
         back_populates='attempt', cascade='all, delete-orphan', lazy='selectin'
     )
     result: Mapped['Result | None'] = relationship(
         back_populates='attempt', cascade='all, delete-orphan', lazy='selectin', uselist=False
     )
+
+    @property
+    def birth_date(self) -> date | None:
+        return self.person.birth_date if self.person else self.guest_birth_date
+
+    @property
+    def participant_name(self) -> str:
+        return self.person.full_name if self.person else self.guest_name or 'Без имени'
 
 
 class Answer(IdMixin, TimestampMixin, Base):

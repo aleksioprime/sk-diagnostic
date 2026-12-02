@@ -2,7 +2,6 @@
 
 from fastapi import APIRouter, Response
 from sk_common.deps import CurrentUser, Db
-from sk_common.security import now_utc
 
 from app.modules.attempts import service
 from app.modules.attempts.models import STATUS_SUBMITTED, Attempt
@@ -24,7 +23,6 @@ router = APIRouter(prefix='/v1/my/attempts', tags=['my'])
 def _brief(attempt: Attempt) -> dict:
     assignment = attempt.assignment
     test = assignment.test
-    is_open = assignment.is_active and not (assignment.closes_at and now_utc() > assignment.closes_at)
     return {
         'id': attempt.id,
         'status': attempt.status,
@@ -32,8 +30,8 @@ def _brief(attempt: Attempt) -> dict:
         'test': TestOut.model_validate(test),
         'started_at': attempt.started_at,
         'submitted_at': attempt.submitted_at,
-        'is_open': is_open and attempt.status != STATUS_SUBMITTED,
-        'needs_birth_date': service.needs_birth_date(test) and attempt.person.birth_date is None,
+        'is_open': service.assignment_is_open(assignment) and attempt.status != STATUS_SUBMITTED,
+        'needs_birth_date': service.needs_birth_date(test) and attempt.birth_date is None,
     }
 
 
@@ -50,7 +48,7 @@ def question_out(question) -> QuestionOut:
     )
 
 
-def _full(attempt: Attempt) -> MyAttemptOut:
+def attempt_out(attempt: Attempt) -> MyAttemptOut:
     test = attempt.assignment.test
     questions = [question_out(q) for q in test.questions if q.is_active]
     answers = [AnswerOut.model_validate(a) for a in attempt.answers] if attempt.status != STATUS_SUBMITTED else []
@@ -64,7 +62,7 @@ async def my_attempts(db: Db, user: CurrentUser) -> list[MyAttemptBrief]:
 
 @router.get('/{attempt_id}', response_model=MyAttemptOut, summary='Диагностика с вопросами')
 async def my_attempt(attempt_id: int, db: Db, user: CurrentUser) -> MyAttemptOut:
-    return _full(await service.my_attempt(db, user, attempt_id))
+    return attempt_out(await service.my_attempt(db, user, attempt_id))
 
 
 @router.post('/{attempt_id}/start', response_model=MyAttemptOut, summary='Начать или продолжить')
@@ -73,7 +71,7 @@ async def start(attempt_id: int, payload: StartIn, db: Db, user: CurrentUser) ->
     await service.start(db, attempt, payload.birth_date)
     await db.commit()
     await db.refresh(attempt, ['answers'])
-    return _full(attempt)
+    return attempt_out(attempt)
 
 
 @router.put('/{attempt_id}/answers/{question_id}', response_model=AnswerOut, summary='Сохранить ответ')

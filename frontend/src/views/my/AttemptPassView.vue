@@ -5,13 +5,18 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { myAttempt, saveAnswer, startAttempt, submitAttempt } from '@/api/diagnostic'
+import {
+  guestAttempt, myAttempt, saveAnswer, saveGuestAnswer, startAttempt, startGuestAttempt, submitAttempt, submitGuestAttempt,
+} from '@/api/diagnostic'
 import { BrandMark, errorMessage, SchoolFooter, SkeletonPage, UiButton, UiCard, UiInput, UiBreadcrumbs } from 'sk-ui'
 import QuestionStep from '@/components/questions/QuestionStep.vue'
 import { pageTitle } from '@/brand'
 import { emptyAnswer, isAnswered } from '@/utils/answers'
 
-const props = defineProps({ id: { type: String, required: true } })
+const props = defineProps({
+  id: { type: String, default: '' },
+  token: { type: String, default: '' },
+})
 
 const attempt = ref(null)
 const stage = ref('loading') // loading | intro | questions | done | error
@@ -19,6 +24,8 @@ const error = ref('')
 const answers = ref({})
 const index = ref(0)
 const birthDate = ref('')
+const fullName = ref('')
+const gender = ref('')
 const busy = ref(false)
 const saveState = ref('')
 let textTimer = null
@@ -28,6 +35,8 @@ let queue = Promise.resolve(true)
 const questions = computed(() => attempt.value?.questions || [])
 const question = computed(() => questions.value[index.value])
 const isLast = computed(() => index.value === questions.value.length - 1)
+const guestNamePolicy = computed(() => attempt.value?.id === null ? attempt.value.guest_name_policy : 'hidden')
+const askGender = computed(() => attempt.value?.id === null && attempt.value.needs_gender)
 
 const answered = (q) => isAnswered(q, answers.value[q.id])
 
@@ -39,7 +48,7 @@ function apply(data) {
 
 onMounted(async () => {
   try {
-    const data = await myAttempt(props.id)
+    const data = props.token ? await guestAttempt(props.token) : await myAttempt(props.id)
     apply(data)
     document.title = pageTitle(data.test.title)
     if (data.status === 'submitted') stage.value = 'done'
@@ -56,6 +65,7 @@ onMounted(async () => {
 onBeforeUnmount(() => clearTimeout(textTimer))
 
 async function begin() {
+  if (busy.value) return
   error.value = ''
   if (attempt.value.needs_birth_date && !birthDate.value) {
     error.value = 'Укажите дату рождения'
@@ -63,9 +73,13 @@ async function begin() {
   }
   busy.value = true
   try {
-    apply(await startAttempt(props.id, birthDate.value || null))
+    const date = birthDate.value || null
+    const data = props.token
+      ? await startGuestAttempt(props.token, { full_name: fullName.value, birth_date: date, gender: gender.value || null })
+      : await startAttempt(props.id, date)
+    apply(data)
     const firstOpen = questions.value.findIndex((q) => !answered(q))
-    index.value = firstOpen === -1 ? questions.value.length - 1 : firstOpen
+    index.value = firstOpen === -1 ? Math.max(0, questions.value.length - 1) : firstOpen
     stage.value = 'questions'
   } catch (e) {
     error.value = errorMessage(e)
@@ -78,7 +92,8 @@ function persist(q) {
   saveState.value = 'saving'
   queue = queue.then(async () => {
     try {
-      await saveAnswer(props.id, q.id, answers.value[q.id])
+      if (props.token) await saveGuestAnswer(props.token, q.id, answers.value[q.id])
+      else await saveAnswer(props.id, q.id, answers.value[q.id])
       saveState.value = 'saved'
       return true
     } catch (e) {
@@ -110,7 +125,8 @@ async function next() {
 async function finish() {
   busy.value = true
   try {
-    await submitAttempt(props.id)
+    if (props.token) await submitGuestAttempt(props.token)
+    else await submitAttempt(props.id)
     stage.value = 'done'
   } catch (e) {
     const missing = e?.response?.data?.detail?.question_ids
@@ -127,6 +143,7 @@ async function finish() {
     <div class="mx-auto w-full max-w-xl flex-1 px-4 py-8 sm:py-12">
       <BrandMark class="mb-6" />
       <UiBreadcrumbs
+        v-if="!token"
         :items="[
           { label: 'Мои диагностики', to: { name: 'my' } },
           { label: 'Прохождение' },
@@ -146,21 +163,31 @@ async function finish() {
         <UiCard v-if="stage === 'intro'" class="mt-6 p-6">
           <p v-if="attempt.test.description" class="whitespace-pre-line">{{ attempt.test.description }}</p>
           <p class="mt-4 text-sm text-ink-muted">
-            Вопросов: {{ questions.length }}. Правильных и неправильных ответов нет — отвечайте так, как чувствуете. Ответы
-            сохраняются сразу, можно продолжить позже.
+            Вопросов: {{ questions.length }}. Ответы сохраняются сразу.
+            {{ token ? 'Продолжить можно в этом браузере.' : 'Можно продолжить позже.' }}
           </p>
-          <UiInput
-            v-if="attempt.needs_birth_date"
-            v-model="birthDate"
-            class="mt-5 max-w-xs"
-            label="Дата рождения"
-            type="date"
-            hint="Нужна, чтобы сравнить ответы с нормами для вашего возраста."
-          />
-          <p v-if="error" role="alert" class="mt-4 rounded-control bg-red-100 px-3 py-2 text-sm text-red-800">{{ error }}</p>
-          <UiButton class="mt-6" variant="primary" :loading="busy" @click="begin">
-            {{ attempt.status === 'in_progress' ? 'Продолжить' : 'Начать' }}
-          </UiButton>
+          <form class="mt-5 grid gap-4" @submit.prevent="begin">
+            <UiInput
+              v-if="guestNamePolicy !== 'hidden'" v-model="fullName" :label="guestNamePolicy === 'required' ? 'ФИО' : 'ФИО (необязательно)'"
+              :required="guestNamePolicy === 'required'" maxlength="300" autocomplete="name"
+            />
+            <UiInput
+              v-if="attempt.needs_birth_date" v-model="birthDate" class="max-w-xs" label="Дата рождения"
+              type="date" required hint="Нужна, чтобы сравнить ответы с нормами для вашего возраста."
+            />
+            <label v-if="askGender" class="grid max-w-xs gap-1.5 text-sm font-medium">
+              <span id="guest-gender-label">Пол</span>
+              <select v-model="gender" aria-labelledby="guest-gender-label" required class="h-10 rounded-control border border-line bg-surface px-3">
+                <option value="" disabled>Выберите</option>
+                <option value="female">Женский</option>
+                <option value="male">Мужской</option>
+              </select>
+            </label>
+            <p v-if="error" role="alert" class="rounded-control bg-red-100 px-3 py-2 text-sm text-red-800">{{ error }}</p>
+            <UiButton type="submit" class="justify-self-start" variant="primary" :loading="busy">
+              {{ attempt.status === 'in_progress' ? 'Продолжить' : 'Начать' }}
+            </UiButton>
+          </form>
         </UiCard>
 
         <QuestionStep
@@ -179,11 +206,16 @@ async function finish() {
           @next="next"
         />
 
+        <UiCard v-else-if="stage === 'questions'" class="mt-6">
+          <p v-if="error" role="alert" class="mb-3 text-sm text-red-700">{{ error }}</p>
+          <UiButton variant="primary" :loading="busy" @click="finish">Отправить ответы</UiButton>
+        </UiCard>
+
         <UiCard v-else-if="stage === 'done'" class="mt-6 p-6 text-center">
           <div class="mx-auto grid size-12 place-items-center rounded-full bg-brand-100 text-2xl text-brand-700" aria-hidden="true">✓</div>
           <h2 class="mt-4 text-xl font-bold">Спасибо!</h2>
           <p class="mt-2 text-ink-muted">Ответы отправлены. Результаты увидит психолог гимназии.</p>
-          <RouterLink :to="{ name: 'my' }" class="mt-5 inline-block font-medium text-brand-700">К списку диагностик</RouterLink>
+          <RouterLink v-if="!token" :to="{ name: 'my' }" class="mt-5 inline-block font-medium text-brand-700">К списку диагностик</RouterLink>
         </UiCard>
       </template>
     </div>

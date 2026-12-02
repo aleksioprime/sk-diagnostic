@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { createAssignment, listAssignments, listClasses, listTests } from '@/api/diagnostic'
-import { errorMessage, SkeletonTable, UiBadge, UiButton, UiInput, UiSelect, useUrlQuery } from 'sk-ui'
+import { errorMessage, SkeletonTable, UiBadge, UiButton, UiDialog, UiInput, useUrlQuery } from 'sk-ui'
+import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
 import { formatDate } from '@/utils/format'
 
 const router = useRouter()
@@ -11,9 +12,18 @@ const tests = ref([])
 const classes = ref([])
 const loading = ref(true)
 const error = ref('')
-const form = ref(null)
+const formOpen = ref(false)
+const form = ref({})
+const selected = ref([])
+const formError = ref('')
 const saving = ref(false)
-const missing = ref(false)
+const selectClass = 'h-10 w-full min-w-0 rounded-control border border-line bg-surface px-3 text-sm'
+const modes = [
+  { value: 'class', label: 'Весь класс' },
+  { value: 'people', label: 'Выбранные люди' },
+  { value: 'guest', label: 'По ссылке без входа' },
+]
+const test = computed(() => tests.value.find((item) => item.id === form.value.test_id))
 const { route, setQuery } = useUrlQuery()
 const filter = computed({
   get: () => route.query.status === 'closed' ? route.query.status : 'active',
@@ -33,20 +43,29 @@ onMounted(async () => {
 })
 
 function openForm() {
-  form.value = { test_id: tests.value[0]?.id ?? null, class_id: classes.value[0]?.id ?? null, title: '' }
+  form.value = { test_id: tests.value[0]?.id ?? null, class_id: null, title: '', mode: 'class', guest_name_policy: 'hidden' }
+  selected.value = []
+  formError.value = ''
+  formOpen.value = true
 }
 
 async function create() {
-  // UiSelect - кнопка, браузер не проверяет её как обязательное поле
-  missing.value = !form.value.test_id || !form.value.class_id
-  error.value = missing.value ? 'Выберите методику и класс' : ''
-  if (missing.value) return
+  if (saving.value) return
+  formError.value = ''
+  const { test_id, class_id, title, mode, guest_name_policy } = form.value
+  const person_ids = selected.value.map((person) => person.person_id)
+  if (!test_id || (mode === 'class' && !class_id) || (mode === 'people' && !person_ids.length)) {
+    formError.value = !test_id ? 'Выберите методику' : mode === 'class' ? 'Выберите класс' : 'Выберите участников'
+    return
+  }
+  const recipients = mode === 'class' ? { class_id } : mode === 'people' ? { person_ids } : { guest_name_policy }
   saving.value = true
   try {
-    const assignment = await createAssignment(form.value)
+    const assignment = await createAssignment({ test_id, title, ...recipients })
+    formOpen.value = false
     await router.push({ name: 'assignment', params: { id: assignment.id } })
   } catch (e) {
-    error.value = errorMessage(e)
+    formError.value = errorMessage(e)
   } finally {
     saving.value = false
   }
@@ -57,36 +76,52 @@ async function create() {
   <div>
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-2xl font-bold">Диагностики</h1>
-      <UiButton v-if="!form" variant="primary" :disabled="loading" @click="openForm">Выдать классу</UiButton>
+      <UiButton variant="primary" :disabled="loading" @click="openForm">Создать выдачу</UiButton>
     </div>
 
-    <form v-if="form" class="mt-6 grid gap-4 rounded-card border border-brand-200 bg-surface p-5" @submit.prevent="create">
-      <div class="grid gap-4 sm:grid-cols-2">
-        <label class="grid gap-1.5 text-sm">
-          <span class="font-medium">Методика</span>
-          <UiSelect v-model="form.test_id" :invalid="missing && !form.test_id">
-            <option v-for="test in tests" :key="test.id" :value="test.id">{{ test.title }}</option>
-          </UiSelect>
-        </label>
-        <label class="grid gap-1.5 text-sm">
-          <span class="font-medium">Класс</span>
-          <UiSelect v-model="form.class_id" :invalid="missing && !form.class_id">
-            <option v-for="c in classes" :key="c.id" :value="c.id">{{ c.name }} — учеников: {{ c.students_count }}</option>
-          </UiSelect>
-        </label>
-      </div>
-      <UiInput v-model="form.title" label="Название" hint="Пусто — «методика — класс»." />
-      <p class="text-sm text-ink-muted">
-        Каждый ученик класса получит диагностику в разделе «Мои диагностики» после входа через SkolStream.
-        <template v-if="tests.find((t) => t.id === form.test_id)?.needs_birth_date">
-          Для этой методики ученики укажут дату рождения, если её ещё нет.
-        </template>
-      </p>
-      <div class="flex gap-2">
-        <UiButton type="submit" variant="primary" :loading="saving">Выдать</UiButton>
-        <UiButton variant="ghost" @click="form = null">Отмена</UiButton>
-      </div>
-    </form>
+    <UiDialog v-model:open="formOpen" title="Создать выдачу" :busy="saving">
+      <form class="grid gap-4" @submit.prevent="create">
+        <fieldset :disabled="saving" class="grid min-w-0 gap-4">
+          <label class="grid min-w-0 gap-1.5 text-sm font-medium">
+            <span id="assignment-method-label">Методика</span>
+            <select v-model="form.test_id" :class="selectClass" aria-labelledby="assignment-method-label" required autofocus>
+              <option :value="null" disabled>Выберите методику</option>
+              <option v-for="item in tests" :key="item.id" :value="item.id">{{ item.title }}</option>
+            </select>
+          </label>
+          <UiInput v-model="form.title" label="Название (необязательно)" maxlength="500" />
+          <fieldset class="grid gap-2 text-sm">
+            <legend class="pb-2 font-medium">Кому выдать</legend>
+            <label v-for="mode in modes" :key="mode.value" class="flex items-center gap-2">
+              <input v-model="form.mode" type="radio" name="assignment-mode" :value="mode.value" class="size-4 accent-brand-600" @change="formError = ''" />
+              {{ mode.label }}
+            </label>
+          </fieldset>
+          <label v-if="form.mode === 'class'" class="grid gap-1.5 text-sm font-medium">
+            <span id="assignment-class-label">Класс</span>
+            <select v-model="form.class_id" :class="selectClass" aria-labelledby="assignment-class-label" required>
+              <option :value="null" disabled>Выберите класс</option>
+              <option v-for="item in classes" :key="item.id" :value="item.id">{{ item.name }} ({{ item.students_count }} уч.)</option>
+            </select>
+          </label>
+          <AssignmentParticipantPicker v-else-if="form.mode === 'people'" v-model="selected" :disabled="saving" />
+          <label v-else class="grid gap-1.5 text-sm font-medium">
+            <span id="assignment-name-policy-label">ФИО при прохождении</span>
+            <select v-model="form.guest_name_policy" :class="selectClass" aria-labelledby="assignment-name-policy-label">
+              <option value="hidden">Не запрашивать</option>
+              <option value="optional">По желанию</option>
+              <option value="required">Обязательно</option>
+            </select>
+          </label>
+        </fieldset>
+        <p v-if="test?.needs_birth_date" class="text-sm text-ink-muted">Для этой методики нужна дата рождения участника.</p>
+        <p v-if="formError" role="alert" class="text-sm text-red-700">{{ formError }}</p>
+        <div class="flex flex-wrap gap-2">
+          <UiButton type="submit" variant="primary" :loading="saving">Создать</UiButton>
+          <UiButton variant="ghost" :disabled="saving" @click="formOpen = false">Отмена</UiButton>
+        </div>
+      </form>
+    </UiDialog>
 
     <p v-if="error" role="alert" class="mt-4 rounded-control bg-red-100 px-3 py-2 text-sm text-red-800">{{ error }}</p>
 
@@ -118,7 +153,7 @@ async function create() {
             <p class="mt-1 text-sm text-ink-muted">{{ a.test_title }} · {{ formatDate(a.created_at) }}</p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <UiBadge tone="success">Завершили {{ a.submitted }} из {{ a.total }}</UiBadge>
+            <UiBadge tone="success">Завершили {{ a.submitted }}<template v-if="!a.guest_name_policy"> из {{ a.total }}</template></UiBadge>
             <UiBadge v-if="a.in_progress" tone="warning">В процессе {{ a.in_progress }}</UiBadge>
           </div>
         </RouterLink>

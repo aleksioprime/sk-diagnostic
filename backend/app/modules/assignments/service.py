@@ -2,7 +2,6 @@
 
 import json
 import secrets
-import string
 from collections import Counter
 from io import BytesIO
 from uuid import UUID
@@ -18,11 +17,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.assignments.schemas import AssignmentIn
 from app.modules.attempts.models import STATUS_ASSIGNED, Assignment, Attempt
 from app.modules.attempts.service import has_scoring
 from app.modules.tests.models import Test
-
-TOKEN_ALPHABET = string.ascii_lowercase + string.digits
 
 
 def not_found(message: str) -> HTTPException:
@@ -40,31 +38,46 @@ async def class_student_ids(db: AsyncSession, class_id: int, roster: list[UUID] 
 
 async def _new_token(db: AsyncSession) -> str:
     while True:
-        token = ''.join(secrets.choice(TOKEN_ALPHABET) for _ in range(10))
+        token = secrets.token_urlsafe(32)
         if not await db.scalar(select(Assignment.id).where(Assignment.public_token == token)):
             return token
 
 
-async def create_assignment(db: AsyncSession, user: User, test_id: int, class_id: int, title: str) -> Assignment:
-    test = await db.get(Test, test_id)
+async def create_assignment(db: AsyncSession, user: User, payload: AssignmentIn) -> Assignment:
+    test = await db.get(Test, payload.test_id)
     if test is None or not test.is_active:
         raise not_found('Методика не найдена')
     if not has_scoring(test):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, 'У методики нет расчёта: результаты учеников не посчитаются')
-    study_class = await db.get(StudyClass, class_id)
-    if study_class is None:
-        raise not_found('Класс не найден')
+    study_class = None
+    participants = payload.person_ids
+    default_title = test.title
+    if payload.class_id is not None:
+        study_class = await db.get(StudyClass, payload.class_id)
+        if study_class is None or not study_class.is_active:
+            raise not_found('Класс не найден')
+        participants = await class_student_ids(db, study_class.id)
+        default_title = f'{test.title} - {study_class.name}'
+    elif participants:
+        await check_participants(db, participants)
     assignment = Assignment(
-        test_id=test.id,
-        class_id=study_class.id,
-        title=title.strip() or f'{test.title} — {study_class.name}',
+        test=test,
+        study_class=study_class,
+        title=payload.title.strip() or default_title[:500],
         public_token=await _new_token(db),
+        guest_name_policy=payload.guest_name_policy,
         created_by_id=user.id,
     )
     db.add(assignment)
     await db.flush()
-    await add_students(db, assignment, await class_student_ids(db, study_class.id))
+    await add_students(db, assignment, participants)
     return assignment
+
+
+async def check_participants(db: AsyncSession, person_ids: list[int]) -> None:
+    found = set(await db.scalars(select(Person.id).where(Person.id.in_(person_ids), Person.is_active.is_(True))))
+    if found != set(person_ids):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Участник не найден или отключён')
 
 
 async def add_students(db: AsyncSession, assignment: Assignment, person_ids: list[int]) -> int:
@@ -111,13 +124,6 @@ async def sync_class(
         await db.scalar(select(StudyClass.id).where(StudyClass.id == study_class.id).with_for_update(key_share=True))
         await apply_directory(db, {'users': students}, full=False)
 
-    if assignment.class_id is None:
-        unlinked = await db.scalar(
-            select(Assignment.id).where(Assignment.id == assignment.id, Assignment.class_id.is_(None)).with_for_update()
-        )
-        if unlinked is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, 'К выдаче уже привязали класс. Обновите страницу.')
-        assignment.study_class = study_class
     return await add_students(db, assignment, await class_student_ids(db, study_class.id, roster))
 
 
@@ -144,9 +150,9 @@ async def status_counts(db: AsyncSession, assignment_ids: list[int]) -> dict[int
 async def assignment_attempts(db: AsyncSession, assignment_id: int) -> list[Attempt]:
     rows = await db.scalars(
         select(Attempt)
-        .join(Person, Person.id == Attempt.person_id)
+        .outerjoin(Person, Person.id == Attempt.person_id)
         .where(Attempt.assignment_id == assignment_id)
-        .order_by(Person.last_name, Person.first_name)
+        .order_by(func.coalesce(Person.last_name, Attempt.guest_name), Person.first_name, Attempt.id)
     )
     return list(rows.unique())
 
@@ -205,22 +211,27 @@ def export_xlsx(assignment: Assignment, attempts: list[Attempt]) -> bytes:
     sheet.title = 'Результаты'
     summaries = [summary(a.result.data if a.result else None) for a in attempts]
     keys = list(dict.fromkeys(key for item in summaries for key in item))
-    header = ['№', 'Ученик', 'Класс', 'Дата рождения', 'Статус', 'Завершена', *keys, 'Ошибка расчёта']
+    participant = 'Ученик' if assignment.class_id else 'Участник'
+    header = ['№', participant, 'Класс', 'Дата рождения', 'Статус', 'Завершена', *keys, 'Ошибка расчёта']
     sheet.append(header)
     for number, (attempt, items) in enumerate(zip(attempts, summaries, strict=True), 1):
         person = attempt.person
         sheet.append(
             [
                 number,
-                person.full_name,
-                person.study_class.name if person.study_class else '',
-                person.birth_date,
+                attempt.participant_name,
+                person.study_class.name if person and person.study_class else '',
+                attempt.birth_date,
                 STATUS_TITLES.get(attempt.status, attempt.status),
                 attempt.submitted_at.astimezone().replace(tzinfo=None) if attempt.submitted_at else None,
                 *[items.get(key) for key in keys],
                 attempt.result.error if attempt.result and attempt.result.error else None,
             ]
         )
+    for row in sheet.iter_rows():
+        for cell in row:
+            if cell.data_type == 'f':
+                cell.data_type = 's'
     for cell in sheet[1]:
         cell.font = Font(bold=True)
         cell.alignment = Alignment(wrap_text=True, vertical='top')

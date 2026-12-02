@@ -60,9 +60,12 @@ async def my_attempt(db: AsyncSession, user: User, attempt_id: int) -> Attempt:
     return attempt
 
 
+def assignment_is_open(assignment: Assignment) -> bool:
+    return assignment.is_active and (assignment.closes_at is None or now_utc() <= assignment.closes_at)
+
+
 def _check_open(attempt: Attempt) -> None:
-    assignment = attempt.assignment
-    if not assignment.is_active or (assignment.closes_at and now_utc() > assignment.closes_at):
+    if not assignment_is_open(attempt.assignment):
         raise HTTPException(status.HTTP_409_CONFLICT, 'Диагностика закрыта')
     if attempt.status == STATUS_SUBMITTED:
         raise HTTPException(status.HTTP_409_CONFLICT, 'Ответы уже отправлены')
@@ -71,13 +74,15 @@ def _check_open(attempt: Attempt) -> None:
 async def start(db: AsyncSession, attempt: Attempt, birth_date: date | None) -> None:
     _check_open(attempt)
     test = attempt.assignment.test
-    person = attempt.person
-    if needs_birth_date(test) and person.birth_date is None:
+    if needs_birth_date(test) and attempt.birth_date is None:
         if birth_date is None:
             raise _bad('Укажите дату рождения: она нужна для расчёта результата')
         if not date(1990, 1, 1) <= birth_date <= date.today():
             raise _bad('Проверьте дату рождения')
-        person.birth_date = birth_date
+        if attempt.person:
+            attempt.person.birth_date = birth_date
+        else:
+            attempt.guest_birth_date = birth_date
     if attempt.status == STATUS_ASSIGNED:
         attempt.status = STATUS_IN_PROGRESS
         attempt.started_at = now_utc()

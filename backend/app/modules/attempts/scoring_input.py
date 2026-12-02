@@ -2,8 +2,6 @@
 
 from datetime import UTC, date, datetime
 
-from sk_common.people.models import Person
-
 from app.modules.attempts.models import Attempt
 from app.modules.tests.models import Test
 
@@ -26,14 +24,18 @@ def _number_or_text(value: str):
     return int(number) if number.is_integer() else number
 
 
-def student_data(person: Person, moment: datetime | None) -> dict:
+def student_data(attempt: Attempt) -> dict:
+    person = attempt.person
+    birth_date = person.birth_date if person else attempt.guest_birth_date
+    gender = person.gender if person else attempt.guest_gender
+    name = ' '.join(part for part in (person.last_name, person.first_name) if part) if person else attempt.guest_name
     return {
-        'id': person.id,
-        'name': ' '.join(part for part in (person.last_name, person.first_name) if part) or None,
-        'birth_date': person.birth_date.isoformat() if person.birth_date else None,
-        'age': age_on(person.birth_date, moment),
-        'gender': person.gender,
-        'gender_value': GENDER_VALUES.get(person.gender or ''),
+        'id': person.id if person else None,
+        'name': name or None,
+        'birth_date': birth_date.isoformat() if birth_date else None,
+        'age': age_on(birth_date, attempt.submitted_at),
+        'gender': gender,
+        'gender_value': GENDER_VALUES.get(gender or ''),
     }
 
 
@@ -93,6 +95,6 @@ def build_input(attempt: Attempt, test: Test) -> dict:
         'test_id': test.id,
         'test_code': test.code,
         'test_title': test.title,
-        'student': student_data(attempt.person, attempt.submitted_at),
+        'student': student_data(attempt),
         'answers': answers,
     }
