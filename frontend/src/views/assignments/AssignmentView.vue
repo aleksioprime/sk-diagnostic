@@ -8,6 +8,7 @@ import { errorMessage, UiBadge, UiBreadcrumbs, UiButton, UiConfirm, UiCopyField,
 import AccessQrDialog from '@/components/AccessQrDialog.vue'
 import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
 import PersonalQrDialog from '@/components/PersonalQrDialog.vue'
+import PrintPersonalQrDialog from '@/components/PrintPersonalQrDialog.vue'
 import { STATUS_TITLES, STATUS_TONES, formatDateTime } from '@/utils/format'
 
 const props = defineProps({ id: { type: String, required: true } })
@@ -25,6 +26,7 @@ const addError = ref('')
 const qrOpen = ref(false)
 const personalQr = ref(null)
 const personalQrOpen = ref(false)
+const printQrOpen = ref(false)
 const participantLabel = computed(() => assignment.value?.class_id ? 'Ученики' : 'Участники')
 const publicUrl = computed(() => {
   const token = assignment.value?.public_token
@@ -34,6 +36,9 @@ const publicUrl = computed(() => {
 const accessUrl = computed(() => publicUrl.value || new URL(router.resolve({ name: 'my' }).href, window.location.origin).href)
 const assignmentOpen = computed(() => assignment.value?.is_active && (
   !assignment.value.closes_at || Date.parse(assignment.value.closes_at) > Date.now()
+))
+const canPrintQr = computed(() => assignmentOpen.value && assignment.value.attempts.some(
+  (attempt) => attempt.student.person_id && attempt.status !== 'submitted',
 ))
 
 // Колонки сводки: первые показатели результата (уровень, ВК и т. п.)
@@ -135,6 +140,13 @@ function showPersonalQr(attempt) {
   personalQrOpen.value = true
 }
 
+function markQrIssued(ids) {
+  const issued = new Set(ids)
+  for (const attempt of assignment.value.attempts) {
+    if (issued.has(attempt.id)) attempt.has_personal_access = true
+  }
+}
+
 </script>
 
 <template>
@@ -175,11 +187,16 @@ function showPersonalQr(attempt) {
         :can-issue="!!assignmentOpen && personalQr.status !== 'submitted'"
         @access-changed="personalQr.has_personal_access = $event"
       />
+      <PrintPersonalQrDialog
+        v-if="printQrOpen" v-model:open="printQrOpen" :assignment-id="props.id" :assignment-title="assignment.title"
+        @issued="markQrIssued"
+      />
 
       <div class="mt-6 flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-semibold">{{ participantLabel }}</h2>
         <UiCopyField v-if="publicUrl" :value="publicUrl" variant="link" label="Ссылка на диагностику" />
         <div v-else class="flex flex-wrap gap-2">
+          <UiButton v-if="canPrintQr" :disabled="!!busy" @click="printQrOpen = true">Распечатать личные QR-коды</UiButton>
           <UiButton v-if="assignment.class_id" :disabled="!!busy" :loading="busy === 'sync'" @click="sync">
             Синхронизировать класс
           </UiButton>

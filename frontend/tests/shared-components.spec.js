@@ -32,6 +32,7 @@ vi.mock('@/api/diagnostic', () => ({
   listClasses: vi.fn(async () => [{ id: 1, name: '5А', students_count: 2 }]),
   createAssignment: vi.fn(async () => ({ id: 7 })),
   getAssignment: vi.fn(),
+  issuePrintCodes: vi.fn(),
   deleteAssignment: vi.fn(),
   deleteAttempt: vi.fn(),
   issuePersonalAccess: vi.fn(),
@@ -174,6 +175,42 @@ describe('состав класса в выдаче', () => {
     expect(dialog.find('img').exists()).toBe(false)
     expect(dialog.get('[role="status"]').text()).toBe('Личный доступ отозван.')
     wrapper.unmount()
+  })
+
+  it('готовит лист с QR-кодом и именем каждого участника и повторно печатает тот же лист', async () => {
+    const attempt = { id: 9, status: 'assigned', summary: {}, student: { person_id: 2, full_name: 'Новый ученик' } }
+    api.getAssignment.mockResolvedValueOnce({ ...assignment, attempts: [attempt] })
+    api.issuePrintCodes.mockResolvedValueOnce({
+      expires_at: new Date(Date.now() + 60000).toISOString(), active_sessions: 1,
+      codes: [9, 10, 11, 12].map((id) => ({ attempt_id: id, full_name: `Участник ${id}`, code: `code-${id}` })),
+    })
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+    const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
+    try {
+      await flushPromises()
+      await wrapper.findAll('button').find((button) => button.text() === 'Распечатать личные QR-коды').trigger('click')
+      const dialog = openDialog()
+      expect(api.issuePrintCodes).not.toHaveBeenCalled()
+      await dialog.findAll('button').find((button) => button.text() === 'Подготовить коды').trigger('click')
+      await flushPromises()
+      expect(dialog.findAll('figcaption').map((caption) => caption.text())).toEqual([
+        'Участник 9', 'Участник 10', 'Участник 11', 'Участник 12',
+      ])
+      const sheet = document.querySelector('.personal-qr-sheet')
+      expect(sheet.querySelectorAll('.personal-qr-sheet-row')).toHaveLength(2)
+      for (const image of sheet.querySelectorAll('img')) image.decode = vi.fn(async () => {})
+      const printButton = dialog.findAll('button').find((button) => button.text() === 'Распечатать')
+      await printButton.trigger('click')
+      await flushPromises()
+      await printButton.trigger('click')
+      await flushPromises()
+      expect(print).toHaveBeenCalledTimes(2)
+      expect(api.issuePrintCodes).toHaveBeenCalledExactlyOnceWith('7')
+    } finally {
+      print.mockRestore()
+      wrapper.unmount()
+    }
+    expect(document.querySelector('.personal-qr-sheet')).toBeNull()
   })
 
   it('удаляет завершённую попытку и выдачу только после подтверждения', async () => {

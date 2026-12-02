@@ -1,10 +1,10 @@
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sk_common.security import now_utc
 from sqlalchemy import select
 
-from app.modules.attempts.models import Answer, Attempt, RankingItem, Result
+from app.modules.attempts.models import STATUS_SUBMITTED, Answer, Attempt, RankingItem, Result
 from tests.conftest import other_client
 from tests.helpers import login_psychologist, ranking_test, school_class
 
@@ -102,3 +102,56 @@ async def test_personal_qr_reissue_revoke_and_expiry(db, client):
         assert (await pupil.post(path + '/redeem', json={'code': expiry_code})).status_code == 404
         await client.patch(f'/api/v1/assignments/{created["id"]}', json={'is_active': False})
         assert (await client.post(access)).status_code == 409
+
+
+async def test_batch_print_respects_active_sessions_and_assignment_roster(db, client):
+    await login_psychologist(db, client)
+    method = await ranking_test(db)
+    school, people = await school_class(db, students=5)
+    created = (await client.post('/api/v1/assignments', json={'test_id': method.id, 'class_id': school.id})).json()
+    assignment_path = f'/api/v1/assignments/{created["id"]}'
+    print_path = assignment_path + '/personal-access'
+    attempt_ids = {row['student']['person_id']: row['id'] for row in created['attempts']}
+    unissued, previous, activated, completed, _ = [attempt_ids[person.id] for person in people]
+    submitted = await db.get(Attempt, completed)
+    submitted.status = STATUS_SUBMITTED
+    people[4].is_active = False
+    await db.commit()
+    deadline = now_utc() + timedelta(minutes=30)
+    assert (await client.patch(assignment_path, json={'closes_at': deadline.isoformat()})).status_code == 200
+
+    async def individual_code(attempt_id):
+        response = await client.post(f'/api/v1/attempts/{attempt_id}/personal-access')
+        return response.json()['code']
+
+    previous_code = await individual_code(previous)
+    active_code = await individual_code(activated)
+    active_path = f'/api/v1/personal-attempts/{activated}'
+    other_assignment = (
+        await client.post('/api/v1/assignments', json={'test_id': method.id, 'person_ids': [people[0].id]})
+    ).json()
+    other_attempt = other_assignment['attempts'][0]['id']
+    other_code = await individual_code(other_attempt)
+
+    async with other_client(client) as pupil, other_client(client) as new_pupil:
+        assert (await pupil.post(print_path)).status_code == 401
+        assert (await pupil.post(active_path + '/redeem', json={'code': active_code})).status_code == 200
+        response = await client.post(print_path)
+        assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+        batch = response.json()
+        assert datetime.fromisoformat(batch['expires_at']) == deadline
+        assert batch['active_sessions'] == 1
+        assert [row['attempt_id'] for row in batch['codes']] == [unissued, previous]
+        assert [row['full_name'] for row in batch['codes']] == [people[0].full_name, people[1].full_name]
+        assert (await pupil.get(active_path)).status_code == 200
+        assert (
+            await new_pupil.post(f'/api/v1/personal-attempts/{previous}/redeem', json={'code': previous_code})
+        ).status_code == 404
+        for row in batch['codes']:
+            path = f'/api/v1/personal-attempts/{row["attempt_id"]}/redeem'
+            assert (await new_pupil.post(path, json={'code': row['code']})).status_code == 200
+        assert (
+            await new_pupil.post(f'/api/v1/personal-attempts/{other_attempt}/redeem', json={'code': other_code})
+        ).status_code == 200
+        await client.patch(assignment_path, json={'is_active': False})
+        assert (await client.post(print_path)).status_code == 409
