@@ -119,7 +119,7 @@ function remove(id) {
     </p>
     <UiScrollList
       ref="scroller" label="Список участников" :loading="loading" :has-more="hasMore && !error && !disabled"
-      class="max-h-60 sm:max-h-72" @load-more="loadPage()"
+      class="h-[min(15rem,45dvh)] sm:h-[min(18rem,45dvh)]" @load-more="loadPage()"
     >
       <ul v-if="matches.length" class="divide-y divide-line">
         <li v-for="person in matches" :key="person.person_id">
