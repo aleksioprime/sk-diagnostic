@@ -40,6 +40,35 @@ async def test_psychologist_assigns_class(db, client):
     assert [a['student']['full_name'] for a in assignment['attempts']][0] == 'Ученик1 Тест'
 
 
+async def test_student_can_save_birth_date_in_own_profile(db, client):
+    profile_url = '/api/v1/auth/me/birth-date'
+    assert (await client.get(profile_url)).status_code == 401
+    await login_psychologist(db, client)
+    test = await motivation_test(db)
+    study_class, students = await school_class(db, students=1)
+    students[0].source = PERSON_SOURCE_SKOLSTREAM
+    students[0].skolstream_id = UUID(STUDENT_ID)
+    await db.commit()
+    assignment = await _assign(db, client, test, study_class)
+    attempt_id = assignment['attempts'][0]['id']
+
+    async with other_client(client) as pupil:
+        await login_student(db, pupil, students[0])
+        before = await pupil.get(profile_url)
+        assert before.json() == {'birth_date': None}
+        assert before.headers['cache-control'] == 'no-store'
+        assert (await pupil.put(profile_url, json={'birth_date': '2999-01-01'})).status_code == 400
+        payload = {'birth_date': '2013-03-10'}
+        saved = await pupil.put(profile_url, json=payload)
+        assert saved.status_code == 200 and saved.json() == payload
+        assert (await pupil.get(profile_url)).json() == payload
+        mine = (await pupil.get('/api/v1/my/attempts')).json()
+        assert mine[0]['needs_birth_date'] is False
+        assert (await pupil.post(f'/api/v1/my/attempts/{attempt_id}/start', json={})).status_code == 200
+
+    assert (await client.get(profile_url)).json() == {'birth_date': None}
+
+
 async def test_student_passes_motivation(db, client):
     await login_psychologist(db, client)
     test = await motivation_test(db)

@@ -21,6 +21,16 @@ export async function fetchMe() {
   return data
 }
 
+export async function fetchMyBirthDate() {
+  const { data } = await http.get('/v1/auth/me/birth-date')
+  return data.birth_date
+}
+
+export async function updateMyBirthDate(birthDate) {
+  const { data } = await http.put('/v1/auth/me/birth-date', { birth_date: birthDate })
+  return data.birth_date
+}
+
 export async function logout() {
   await http.post('/v1/auth/logout')
 }
