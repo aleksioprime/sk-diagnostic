@@ -1,6 +1,6 @@
 <script setup>
-import { ref } from 'vue'
-import { changePassword } from '@/api/auth'
+import { onMounted, ref } from 'vue'
+import { changePassword, fetchMyBirthDate, updateMyBirthDate } from '@/api/auth'
 import { errorMessage, UiButton, UiCard, UiInput } from 'sk-ui'
 import { useAuthStore } from '@/stores/auth'
 
@@ -11,6 +11,38 @@ const repeat = ref('')
 const error = ref('')
 const notice = ref('')
 const saving = ref(false)
+const birthDate = ref(null)
+const birthDateError = ref('')
+const birthDateSaved = ref(false)
+const savingBirthDate = ref(false)
+
+async function loadBirthDate() {
+  birthDateError.value = ''
+  try {
+    birthDate.value = (await fetchMyBirthDate()) || ''
+  } catch (e) {
+    birthDateError.value = errorMessage(e)
+  }
+}
+
+async function saveBirthDate() {
+  if (savingBirthDate.value) return
+  savingBirthDate.value = true
+  birthDateError.value = ''
+  birthDateSaved.value = false
+  try {
+    birthDate.value = (await updateMyBirthDate(birthDate.value || null)) || ''
+    birthDateSaved.value = true
+  } catch (e) {
+    birthDateError.value = errorMessage(e)
+  } finally {
+    savingBirthDate.value = false
+  }
+}
+
+onMounted(() => {
+  if (auth.user?.person) loadBirthDate()
+})
 
 async function save() {
   error.value = ''
@@ -43,6 +75,21 @@ async function save() {
       <h1 class="text-2xl font-bold">Профиль</h1>
       <p class="mt-1 text-ink-muted">{{ auth.user?.person?.full_name || auth.displayName }} · {{ auth.user?.email }}</p>
     </div>
+    <UiCard v-if="auth.user?.person">
+      <template #title>Личные данные</template>
+      <p v-if="birthDateError" role="alert" class="mb-3 rounded-control bg-red-100 px-3 py-2 text-sm text-red-800">{{ birthDateError }}</p>
+      <form v-if="birthDate !== null" class="grid gap-4" @submit.prevent="saveBirthDate">
+        <UiInput
+          v-model="birthDate" label="Дата рождения" type="date" autocomplete="bday" class="max-w-xs"
+          hint="Используется в диагностике, когда методике нужен возраст." :disabled="savingBirthDate"
+          @update:model-value="birthDateSaved = false"
+        />
+        <p v-if="birthDateSaved" role="status" class="text-sm text-green-800">Дата рождения сохранена.</p>
+        <UiButton type="submit" variant="primary" :loading="savingBirthDate" class="justify-self-start">Сохранить дату рождения</UiButton>
+      </form>
+      <UiButton v-else-if="birthDateError" @click="loadBirthDate">Повторить</UiButton>
+      <p v-else role="status" class="text-sm text-ink-muted">Загружаем дату рождения…</p>
+    </UiCard>
     <UiCard>
       <template #title>{{ auth.hasPassword ? 'Сменить пароль' : 'Задать пароль' }}</template>
       <form class="grid gap-4" @submit.prevent="save">

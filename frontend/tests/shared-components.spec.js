@@ -1,5 +1,6 @@
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import QRCode from 'qrcode'
 import * as api from '@/api/diagnostic'
 import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
 import MotivationResult from '@/components/results/MotivationResult.vue'
@@ -12,7 +13,15 @@ beforeAll(() => {
 })
 
 const push = vi.fn()
-vi.mock('vue-router', () => ({ RouterLink: { template: '<a><slot /></a>' }, useRoute: () => ({ query: {} }), useRouter: () => ({ push }) }))
+vi.mock('vue-router', () => ({
+  RouterLink: { template: '<a><slot /></a>' },
+  useRoute: () => ({ query: {} }),
+  useRouter: () => ({
+    push,
+    resolve: ({ name, params }) => ({ href: name === 'guest-attempt' ? `/take/${params.token}` : '/my' }),
+  }),
+}))
+vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn(async () => 'data:image/png;base64,test') } }))
 vi.mock('@/api/diagnostic', () => ({
   listAssignments: vi.fn(async () => []),
   listTests: vi.fn(async () => []),
@@ -103,6 +112,24 @@ describe('состав класса в выдаче', () => {
 
   const assignment = { id: 7, title: 'Выдача', class_id: 1, is_active: true, attempts: [], total: 0, submitted: 0 }
 
+  it.each([
+    [null, '/my'],
+    ['public-token', '/take/public-token'],
+  ])('показывает QR-код и адрес для выдачи с публичным токеном %s', async (publicToken, path) => {
+    api.getAssignment.mockResolvedValueOnce({ ...assignment, public_token: publicToken })
+    const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text() === 'QR-код для входа').trigger('click')
+    await flushPromises()
+    const dialog = openDialog()
+    const url = window.location.origin + path
+    expect(QRCode.toDataURL).toHaveBeenCalledWith(url, { width: 640, margin: 4 })
+    expect(dialog.get('img').attributes('src')).toBe('data:image/png;base64,test')
+    expect(dialog.get('a').attributes('href')).toBe(url)
+    expect(dialog.get('a').text()).toBe(url)
+    wrapper.unmount()
+  })
+
   it('показывает новых учеников и число добавленных', async () => {
     api.getAssignment.mockResolvedValueOnce(assignment)
     api.syncAssignment.mockResolvedValueOnce({
@@ -134,7 +161,9 @@ describe('состав класса в выдаче', () => {
     expect(dialog.get('button[type="submit"]').element.disabled).toBe(true)
     const checkboxes = dialog.findAll('input[type="checkbox"]')
     expect(checkboxes).toHaveLength(2)
+    expect(dialog.get('[aria-live="polite"]').text()).toBe('Выбрано: 0')
     await checkboxes[0].setValue(true)
+    expect(dialog.get('[aria-live="polite"]').text()).toBe('Выбрано: 1')
     await checkboxes[1].setValue(true)
     await dialog.get('form').trigger('submit')
     await flushPromises()
@@ -185,7 +214,7 @@ describe('список участников', () => {
     await flushPromises()
     expect(list.findAll('input')).toHaveLength(1)
     expect(list.get('input').element.checked).toBe(true)
-    expect(wrapper.get('summary').text()).toBe('Выбрано: 1')
+    expect(wrapper.get('[aria-live="polite"]').text()).toBe('Выбрано: 1')
     wrapper.unmount()
   })
 })

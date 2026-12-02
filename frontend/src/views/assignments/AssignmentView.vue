@@ -5,6 +5,7 @@ import {
   addStudents, deleteAttempt, exportUrl, getAssignment, recalculateAssignment, syncAssignment, updateAssignment,
 } from '@/api/diagnostic'
 import { errorMessage, UiBadge, UiBreadcrumbs, UiButton, UiConfirm, UiCopyField, UiDialog, UiTable } from 'sk-ui'
+import AccessQrDialog from '@/components/AccessQrDialog.vue'
 import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
 import { STATUS_TITLES, STATUS_TONES, formatDateTime } from '@/utils/format'
 
@@ -19,12 +20,14 @@ const removal = ref(null)
 const adding = ref(false)
 const selected = ref([])
 const addError = ref('')
+const qrOpen = ref(false)
 const participantLabel = computed(() => assignment.value?.class_id ? 'Ученики' : 'Участники')
 const publicUrl = computed(() => {
   const token = assignment.value?.public_token
   if (!token) return ''
   return new URL(router.resolve({ name: 'guest-attempt', params: { token } }).href, window.location.origin).href
 })
+const accessUrl = computed(() => publicUrl.value || new URL(router.resolve({ name: 'my' }).href, window.location.origin).href)
 
 // Колонки сводки: первые показатели результата (уровень, ВК и т. п.)
 const summaryLabels = computed(() => {
@@ -131,11 +134,14 @@ async function remove() {
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
+          <UiButton @click="qrOpen = true">QR-код для входа</UiButton>
           <a :href="exportUrl(props.id)" class="inline-flex h-10 items-center rounded-control bg-brand-600 px-4 font-medium text-white hover:bg-brand-700">Скачать Excel</a>
           <UiButton :disabled="!!busy" :loading="busy === 'recalc'" @click="recalc">Пересчитать</UiButton>
           <UiButton variant="ghost" :disabled="!!busy" :loading="busy === 'toggle'" @click="toggle">{{ assignment.is_active ? 'Закрыть' : 'Открыть снова' }}</UiButton>
         </div>
       </div>
+
+      <AccessQrDialog v-if="qrOpen" v-model:open="qrOpen" :url="accessUrl" />
 
       <div class="mt-6 flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-semibold">{{ participantLabel }}</h2>

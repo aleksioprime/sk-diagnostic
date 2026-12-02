@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, useId, watch } from 'vue'
-import { errorMessage, UiButton, UiInput, UiScrollList, UiSelect } from 'sk-ui'
+import { errorMessage, UiButton, UiDisclosure, UiDisclosureButton, UiDisclosurePanel, UiInput, UiScrollList, UiSelect } from 'sk-ui'
 import { listClasses, listParticipants } from '@/api/diagnostic'
 
 const props = defineProps({
@@ -22,6 +22,7 @@ const error = ref('')
 const hasMore = ref(true)
 const selectedIds = computed(() => new Set(selected.value.map((person) => person.person_id)))
 const limitReached = computed(() => selected.value.length >= 100)
+const selectedOpen = ref(false)
 
 let activeRequest
 
@@ -92,6 +93,7 @@ function toggle(person, checked) {
 
 function remove(id) {
   selected.value = selected.value.filter((person) => person.person_id !== id)
+  if (!selected.value.length) selectedOpen.value = false
 }
 </script>
 
@@ -144,15 +146,21 @@ function remove(id) {
       </div>
       <p v-else-if="!matches.length" class="px-3 py-2 text-sm text-ink-muted">Подходящих участников нет.</p>
     </UiScrollList>
-    <details v-if="selected.length" class="text-sm">
-      <summary class="font-medium">Выбрано: {{ selected.length }}</summary>
-      <ul class="mt-2 max-h-28 divide-y divide-line overflow-y-auto rounded-control border border-line">
-        <li v-for="person in selected" :key="person.person_id" class="flex min-w-0 items-center justify-between gap-2 px-2">
-          <span class="min-w-0 wrap-anywhere">{{ person.full_name || 'Без имени' }}</span>
-          <UiButton size="sm" variant="ghost" class="shrink-0 px-2!" :disabled="disabled" :aria-label="`Убрать ${person.full_name} из выбранных`" @click="remove(person.person_id)">×</UiButton>
-        </li>
-      </ul>
-    </details>
+    <div>
+      <UiDisclosure v-model:open="selectedOpen">
+        <UiDisclosureButton :disabled="!selected.length">
+          <span aria-live="polite">Выбрано: {{ selected.length }}</span>
+        </UiDisclosureButton>
+        <UiDisclosurePanel>
+          <ul v-if="selected.length" class="max-h-28 divide-y divide-line overflow-y-auto rounded-control border border-line text-sm">
+            <li v-for="person in selected" :key="person.person_id" class="flex min-w-0 items-center justify-between gap-2 px-2">
+              <span class="min-w-0 wrap-anywhere">{{ person.full_name || 'Без имени' }}</span>
+              <UiButton size="sm" variant="ghost" class="shrink-0 px-2!" :disabled="disabled" :aria-label="`Убрать ${person.full_name} из выбранных`" @click="remove(person.person_id)">×</UiButton>
+            </li>
+          </ul>
+        </UiDisclosurePanel>
+      </UiDisclosure>
+    </div>
     <p v-if="limitReached" role="status" class="text-sm text-ink-muted">За один раз можно выбрать до 100 участников.</p>
   </div>
 </template>
