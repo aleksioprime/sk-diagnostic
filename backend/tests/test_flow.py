@@ -69,6 +69,29 @@ async def test_student_can_save_birth_date_in_own_profile(db, client):
     assert (await client.get(profile_url)).json() == {'birth_date': None}
 
 
+async def test_psychologist_can_set_birth_date_from_assignment(db, client):
+    await login_psychologist(db, client)
+    test = await motivation_test(db)
+    school, students = await school_class(db, students=1)
+    assignment = await _assign(db, client, test, school)
+    attempt_id = assignment['attempts'][0]['id']
+    path = f'/api/v1/attempts/{attempt_id}/birth-date'
+    payload = {'birth_date': '2013-04-15'}
+
+    async with other_client(client) as pupil:
+        assert (await pupil.put(path, json=payload)).status_code == 401
+        await login_student(db, pupil, students[0])
+        assert (await pupil.put(path, json=payload)).status_code == 403
+        assert (await client.put(path, json={'birth_date': '2999-01-01'})).status_code == 400
+        saved = await client.put(path, json=payload)
+        assert saved.status_code == 200 and saved.json()['birth_date'] == payload['birth_date']
+        refreshed = (await client.get(f'/api/v1/assignments/{assignment["id"]}')).json()
+        assert refreshed['attempts'][0]['student']['birth_date'] == payload['birth_date']
+        assert (await pupil.get('/api/v1/auth/me/birth-date')).json() == payload
+        started = await pupil.post(f'/api/v1/my/attempts/{attempt_id}/start', json={})
+        assert started.status_code == 200
+
+
 async def test_student_passes_motivation(db, client):
     await login_psychologist(db, client)
     test = await motivation_test(db)

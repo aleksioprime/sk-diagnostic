@@ -32,6 +32,7 @@ vi.mock('@/api/diagnostic', () => ({
   listClasses: vi.fn(async () => [{ id: 1, name: '5А', students_count: 2 }]),
   createAssignment: vi.fn(async () => ({ id: 7 })),
   getAssignment: vi.fn(),
+  setAttemptBirthDate: vi.fn(),
   issuePrintCodes: vi.fn(),
   deleteAssignment: vi.fn(),
   deleteAttempt: vi.fn(),
@@ -43,7 +44,7 @@ vi.mock('@/api/diagnostic', () => ({
     { person_id: 8, full_name: 'Иванова Анна', class_name: '5А' },
     { person_id: 9, full_name: 'Иванов Пётр', class_name: '5А' },
   ]),
-  exportUrl: vi.fn(),
+  exportUrl: (id) => `/api/v1/assignments/${id}/export.xlsx`,
 }))
 
 async function openForm() {
@@ -54,6 +55,11 @@ async function openForm() {
 }
 
 const openDialog = () => new DOMWrapper(document.querySelector('dialog[open]'))
+
+async function openActions(wrapper) {
+  await wrapper.get('button[aria-haspopup="menu"]').trigger('click')
+  return wrapper.get('[role="menu"]')
+}
 
 async function chooseOption(trigger, label) {
   await trigger.trigger('click')
@@ -128,7 +134,9 @@ describe('состав класса в выдаче', () => {
     api.getAssignment.mockResolvedValueOnce({ ...assignment, public_token: publicToken })
     const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
     await flushPromises()
-    await wrapper.findAll('button').find((button) => button.text() === 'QR-код для входа').trigger('click')
+    const menu = await openActions(wrapper)
+    expect(menu.get('a').attributes('href')).toBe('/api/v1/assignments/7/export.xlsx')
+    await menu.findAll('button').find((button) => button.text() === 'QR-код для входа').trigger('click')
     await flushPromises()
     const dialog = openDialog()
     const url = window.location.origin + path
@@ -157,18 +165,50 @@ describe('состав класса в выдаче', () => {
     wrapper.unmount()
   })
 
-  it('показывает персональную ссылку и позволяет отозвать доступ', async () => {
+  it('добавляет дату рождения из строки участника в выдаче', async () => {
     const attempt = { id: 9, status: 'assigned', summary: {}, student: { person_id: 2, full_name: 'Новый ученик' } }
+    api.getAssignment.mockResolvedValueOnce({ ...assignment, needs_birth_date: true, attempts: [attempt] })
+    api.setAttemptBirthDate.mockResolvedValueOnce({ birth_date: '2013-04-15' })
+    const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.text()).toContain('нет даты рождения')
+    await wrapper.get('button[title="Изменить дату рождения"]').trigger('click')
+    const dialog = openDialog()
+    expect(dialog.text()).toContain('Новый ученик')
+    expect(dialog.get('button[type="submit"]').element.disabled).toBe(true)
+    await dialog.get('input[type="date"]').setValue('2013-04-15')
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.setAttemptBirthDate).toHaveBeenCalledWith(9, '2013-04-15')
+    expect(wrapper.get('[role="status"]').text()).toBe('Дата рождения сохранена')
+    expect(wrapper.find('button[title="Изменить дату рождения"]').exists()).toBe(false)
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it.each([false, true])('показывает персональную ссылку и позволяет отозвать доступ (доступ до выпуска: %s)', async (hasAccess) => {
+    const attempt = {
+      id: 9, status: 'assigned', summary: {}, has_personal_access: hasAccess,
+      student: { person_id: 2, full_name: 'Новый ученик' },
+    }
     api.getAssignment.mockResolvedValueOnce({ ...assignment, attempts: [attempt] })
     api.issuePersonalAccess.mockResolvedValueOnce({ code: 'code', expires_at: '2026-12-02T10:00:00Z' })
     const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
     await flushPromises()
     await wrapper.get('button[title="Личный QR-код"]').trigger('click')
     const dialog = openDialog()
-    await dialog.findAll('button').find((button) => button.text() === 'Выдать код').trigger('click')
+    expect(dialog.find('a').exists()).toBe(false)
+    expect(dialog.get('.aspect-square').find('svg').exists()).toBe(true)
+    expect(dialog.findAll('p')[1].text()).toBe(hasAccess ? 'Прежний доступ отключится, а ответы останутся' : '')
+    const issueLabel = hasAccess ? 'Выдать новый код' : 'Выдать код'
+    await dialog.findAll('button').find((button) => button.text() === issueLabel).trigger('click')
     await flushPromises()
     expect(api.issuePersonalAccess).toHaveBeenCalledWith(9)
     expect(dialog.get('a').attributes('href')).toBe(`${window.location.origin}/take/personal/9#code`)
+    expect(dialog.get('a').text()).toBe('Ссылка на прохождение')
+    expect(dialog.findAll('p').map((paragraph) => paragraph.text())).toEqual([
+      'Новый ученик', expect.stringMatching(/^Действует до /),
+    ])
     await dialog.findAll('button').find((button) => button.text() === 'Отозвать доступ').trigger('click')
     await flushPromises()
     expect(api.revokePersonalAccess).toHaveBeenCalledWith(9)
@@ -235,7 +275,8 @@ describe('состав класса в выдаче', () => {
     await dialog.findAll('button').find((button) => button.text() === 'Удалить попытку').trigger('click')
     await flushPromises()
     expect(api.deleteAttempt).toHaveBeenCalledWith(9)
-    await wrapper.findAll('button').find((button) => button.text() === 'Удалить выдачу').trigger('click')
+    const menu = await openActions(wrapper)
+    await menu.findAll('button').find((button) => button.text() === 'Удалить выдачу').trigger('click')
     dialog = openDialog()
     expect(api.deleteAssignment).not.toHaveBeenCalled()
     await dialog.findAll('button').find((button) => button.text() === 'Удалить выдачу').trigger('click')
