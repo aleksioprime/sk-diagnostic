@@ -1,8 +1,9 @@
 """Одноразовый QR-код и сессия для одной именной попытки."""
 
 import re
+from base64 import urlsafe_b64encode
 from datetime import datetime, timedelta
-from hmac import compare_digest
+from hmac import compare_digest, digest
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -40,16 +41,16 @@ class CodeOut(BaseModel):
     expires_at: datetime
 
 
-class PrintCode(BaseModel):
+class PrintCode(CodeOut):
     attempt_id: int
     full_name: str
-    code: str
 
 
 class PrintCodesOut(BaseModel):
     codes: list[PrintCode]
     expires_at: datetime
     active_sessions: int
+    unavailable_codes: int
 
 
 def _unavailable() -> HTTPException:
@@ -68,8 +69,16 @@ def _access_until(assignment: Assignment, duration: timedelta) -> datetime:
     return min(expiry, deadline) if deadline else expiry
 
 
+def _derive_code(attempt_id: int, seed: str) -> str:
+    message = f'sk-diagnostic:personal-code:v1:{attempt_id}:{seed}'.encode('ascii')
+    signature = digest(settings.secret_key.encode(), message, 'sha256')
+    return urlsafe_b64encode(signature).rstrip(b'=').decode('ascii')
+
+
 def _issue_code(attempt: Attempt, expires_at: datetime) -> str:
-    code = new_secret()
+    seed = new_secret()
+    code = _derive_code(attempt.id, seed)
+    attempt.personal_code_seed = seed
     attempt.personal_code_hash = hash_secret(code)
     attempt.personal_session_hash = None
     attempt.personal_access_until = expires_at
@@ -96,7 +105,7 @@ async def issue(attempt_id: int, db: Db, user: PsychologistUser, response: Respo
 @management_router.post(
     '/assignments/{assignment_id}/personal-access',
     response_model=PrintCodesOut,
-    summary='Выпустить QR для печати',
+    summary='Подготовить QR для печати',
 )
 async def issue_print_codes(assignment_id: int, db: Db, user: PsychologistUser, response: Response) -> PrintCodesOut:
     assignment = await db.scalar(
@@ -116,21 +125,48 @@ async def issue_print_codes(assignment_id: int, db: Db, user: PsychologistUser, 
         .with_for_update(of=Attempt)
     )
     now = now_utc()
-    expires_at = _access_until(assignment, CODE_AGE)
+    new_expiry = _access_until(assignment, CODE_AGE)
     active_sessions = 0
+    unavailable_codes = 0
+    issued_count = 0
     codes: list[PrintCode] = []
     for attempt, person in rows:
-        if attempt.personal_session_hash and attempt.personal_access_until and attempt.personal_access_until > now:
-            active_sessions += 1
-            continue
-        code = _issue_code(attempt, expires_at)
-        codes.append(PrintCode(attempt_id=attempt.id, full_name=person.full_name, code=code))
+        expires_at = attempt.personal_access_until
+        if expires_at and expires_at > now and (attempt.personal_session_hash or attempt.personal_code_hash):
+            if attempt.personal_session_hash:
+                active_sessions += 1
+                continue
+            code = _derive_code(attempt.id, attempt.personal_code_seed) if attempt.personal_code_seed else ''
+            if not _valid(code, attempt.personal_code_hash):
+                # Код старого формата или с прежним ключом продолжает открывать попытку.
+                unavailable_codes += 1
+                continue
+            if assignment.closes_at:
+                expires_at = min(expires_at, assignment.closes_at)
+        else:
+            expires_at = new_expiry
+            code = _issue_code(attempt, expires_at)
+            issued_count += 1
+        codes.append(PrintCode(attempt_id=attempt.id, full_name=person.full_name, code=code, expires_at=expires_at))
     codes.sort(key=lambda code: code.full_name.casefold())
     if codes:
-        record(db, 'assignment.personal_access.print', 'assignment', assignment_id, user.id, issued_count=len(codes))
+        record(
+            db,
+            'assignment.personal_access.print',
+            'assignment',
+            assignment_id,
+            user.id,
+            issued_count=issued_count,
+            reused_count=len(codes) - issued_count,
+        )
         await db.commit()
     response.headers.update(NO_STORE)
-    return PrintCodesOut(codes=codes, expires_at=expires_at, active_sessions=active_sessions)
+    return PrintCodesOut(
+        codes=codes,
+        expires_at=min((code.expires_at for code in codes), default=new_expiry),
+        active_sessions=active_sessions,
+        unavailable_codes=unavailable_codes,
+    )
 
 
 @management_router.delete('/attempts/{attempt_id}/personal-access', status_code=204, summary='Отозвать личный QR-код')
@@ -138,7 +174,7 @@ async def revoke(attempt_id: int, db: Db, user: PsychologistUser) -> Response:
     attempt = await service.find_attempt(db, attempt_id, lock=True)
     if attempt is None or attempt.person_id is None:
         raise _unavailable()
-    attempt.personal_code_hash = None
+    attempt.personal_code_hash = attempt.personal_code_seed = None
     attempt.personal_session_hash = None
     attempt.personal_access_until = None
     record(db, 'attempt.personal_access.revoke', 'attempt', attempt.id, user.id)
@@ -167,7 +203,7 @@ async def redeem(attempt_id: int, payload: CodeIn, response: Response, db: Db) -
     if attempt.status == STATUS_SUBMITTED or not service.assignment_is_open(attempt.assignment):
         raise HTTPException(status.HTTP_409_CONFLICT, 'Диагностика уже завершена или закрыта', NO_STORE)
     session_key = new_secret()
-    attempt.personal_code_hash = None
+    attempt.personal_code_hash = attempt.personal_code_seed = None
     attempt.personal_session_hash = hash_secret(session_key)
     attempt.personal_access_until = _access_until(attempt.assignment, SESSION_AGE)
     await db.commit()
