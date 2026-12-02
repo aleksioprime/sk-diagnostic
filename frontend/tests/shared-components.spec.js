@@ -1,6 +1,7 @@
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/diagnostic'
+import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
 import MotivationResult from '@/components/results/MotivationResult.vue'
 import AssignmentListView from '@/views/assignments/AssignmentListView.vue'
 import AssignmentView from '@/views/assignments/AssignmentView.vue'
@@ -20,7 +21,10 @@ vi.mock('@/api/diagnostic', () => ({
   getAssignment: vi.fn(),
   syncAssignment: vi.fn(),
   addStudents: vi.fn(),
-  searchParticipants: vi.fn(async () => [{ person_id: 8, full_name: 'Иванова Анна', class_name: '5А' }]),
+  listParticipants: vi.fn(async () => [
+    { person_id: 8, full_name: 'Иванова Анна', class_name: '5А' },
+    { person_id: 9, full_name: 'Иванов Пётр', class_name: '5А' },
+  ]),
   exportUrl: vi.fn(),
 }))
 
@@ -35,9 +39,9 @@ const openDialog = () => new DOMWrapper(document.querySelector('dialog[open]'))
 
 async function chooseParticipant(dialog) {
   await dialog.get('input[type="search"]').setValue('Иванова Анна')
-  const match = () => dialog.findAll('button').find((button) => button.text().includes('Иванова Анна'))
+  const match = () => dialog.findAll('label').find((label) => label.text().includes('Иванова Анна'))
   await vi.waitFor(() => expect(match()).toBeDefined())
-  await match().trigger('click')
+  await match().get('input[type="checkbox"]').setValue(true)
 }
 
 describe('выдача методики', () => {
@@ -69,7 +73,7 @@ describe('выдача методики', () => {
     await chooseParticipant(dialog)
     await dialog.get('form').trigger('submit')
     await flushPromises()
-    expect(api.searchParticipants).toHaveBeenCalledWith('Иванова Анна')
+    expect(api.listParticipants).toHaveBeenCalledWith(expect.objectContaining({ q: 'Иванова Анна', offset: 0 }), expect.any(AbortSignal))
     expect(api.createAssignment).toHaveBeenCalledWith({ test_id: 3, person_ids: [8], title: '' })
     wrapper.unmount()
   })
@@ -89,7 +93,7 @@ describe('выдача методики', () => {
 describe('состав класса в выдаче', () => {
   afterEach(() => vi.clearAllMocks())
 
-  const assignment = { title: 'Выдача', class_id: 1, is_active: true, attempts: [], total: 0, submitted: 0 }
+  const assignment = { id: 7, title: 'Выдача', class_id: 1, is_active: true, attempts: [], total: 0, submitted: 0 }
 
   it('показывает новых учеников и число добавленных', async () => {
     api.getAssignment.mockResolvedValueOnce(assignment)
@@ -109,7 +113,7 @@ describe('состав класса в выдаче', () => {
     wrapper.unmount()
   })
 
-  it('для выдачи без класса открывает добавление участников в диалоге', async () => {
+  it('для выдачи без класса показывает список сразу и добавляет несколько отмеченных', async () => {
     api.getAssignment.mockResolvedValueOnce({ ...assignment, class_id: null })
     api.addStudents.mockResolvedValueOnce({ ...assignment, class_id: null })
     const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
@@ -117,12 +121,57 @@ describe('состав класса в выдаче', () => {
     expect(wrapper.text()).not.toContain('Привязать класс')
     await wrapper.findAll('button').find((button) => button.text() === 'Добавить участников').trigger('click')
     const dialog = openDialog()
+    await flushPromises()
+    expect(api.listParticipants).toHaveBeenCalledWith(expect.objectContaining({ assignment_id: 7, offset: 0, q: '' }), expect.any(AbortSignal))
     expect(dialog.get('button[type="submit"]').element.disabled).toBe(true)
-    await chooseParticipant(dialog)
+    const checkboxes = dialog.findAll('input[type="checkbox"]')
+    expect(checkboxes).toHaveLength(2)
+    await checkboxes[0].setValue(true)
+    await checkboxes[1].setValue(true)
     await dialog.get('form').trigger('submit')
     await flushPromises()
-    expect(api.addStudents).toHaveBeenCalledWith('7', [8])
-    expect(wrapper.get('[role="status"]').text()).toBe('Добавлено участников: 1')
+    expect(api.addStudents).toHaveBeenCalledWith('7', [8, 9])
+    expect(wrapper.get('[role="status"]').text()).toBe('Добавлено участников: 2')
+    wrapper.unmount()
+  })
+})
+
+describe('список участников', () => {
+  afterEach(() => vi.clearAllMocks())
+
+  it('подгружает страницу при прокрутке и сбрасывает выдачу при выборе класса, сохраняя отметки', async () => {
+    const page = (first) => Array.from({ length: 31 }, (_, index) => {
+      const id = first + index
+      return { person_id: id, full_name: `Участник ${id}` }
+    })
+    let finishOldPage
+    api.listParticipants
+      .mockResolvedValueOnce(page(1))
+      .mockResolvedValueOnce(page(31))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishOldPage = resolve }))
+      .mockResolvedValueOnce([{ person_id: 1, full_name: 'Участник 1', class_name: '5А' }])
+
+    const wrapper = mount(AssignmentParticipantPicker)
+    await flushPromises()
+    const list = wrapper.get('[aria-label="Список участников"]')
+    expect(list.findAll('input')).toHaveLength(30)
+    await list.findAll('input')[0].setValue(true)
+    await list.trigger('scroll')
+    await flushPromises()
+    expect(api.listParticipants).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 30 }), expect.any(AbortSignal))
+    expect(list.findAll('input')).toHaveLength(60)
+
+    await list.trigger('scroll')
+    const oldSignal = api.listParticipants.mock.lastCall[1]
+    await wrapper.get('select').setValue('1')
+    await flushPromises()
+    expect(oldSignal.aborted).toBe(true)
+    expect(api.listParticipants).toHaveBeenLastCalledWith(expect.objectContaining({ class_id: 1, offset: 0 }), expect.any(AbortSignal))
+    finishOldPage(page(61))
+    await flushPromises()
+    expect(list.findAll('input')).toHaveLength(1)
+    expect(list.get('input').element.checked).toBe(true)
+    expect(wrapper.get('summary').text()).toBe('Выбрано: 1')
     wrapper.unmount()
   })
 })

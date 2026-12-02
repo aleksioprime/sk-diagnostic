@@ -37,7 +37,6 @@ const columns = computed(() => [
   ...summaryLabels.value.map((label, index) => ({ key: `summary-${index}`, label })),
   { key: 'actions', label: 'Действия', mobileLabel: false },
 ])
-const enrolled = computed(() => assignment.value?.attempts.map((attempt) => attempt.student.person_id) ?? [])
 
 onMounted(load)
 
@@ -151,7 +150,7 @@ async function remove() {
 
       <UiDialog v-model:open="adding" title="Добавить участников" :busy="busy === 'add'">
         <form class="grid gap-4" @submit.prevent="addParticipants">
-          <AssignmentParticipantPicker v-model="selected" :excluded="enrolled" :disabled="busy === 'add'" />
+          <AssignmentParticipantPicker v-model="selected" :assignment-id="assignment.id" :disabled="busy === 'add'" />
           <p v-if="addError" role="alert" class="text-sm text-red-700">{{ addError }}</p>
           <div class="flex flex-wrap items-center gap-2">
             <UiButton type="submit" variant="primary" :disabled="!selected.length" :loading="busy === 'add'">Добавить</UiButton>
