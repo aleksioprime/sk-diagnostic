@@ -5,6 +5,7 @@ import { errorMessage, UiButton } from 'sk-ui'
 import { issuePersonalAccess, revokePersonalAccess } from '@/api/diagnostic'
 import AccessQrDialog from '@/components/AccessQrDialog.vue'
 import { formatDateTime } from '@/utils/format'
+import { personalQrUrl } from '@/utils/personalQr'
 
 const props = defineProps({
   attempt: { type: Object, required: true },
@@ -17,11 +18,7 @@ const code = ref(null)
 const busy = ref('')
 const error = ref('')
 const revoked = ref(false)
-const url = computed(() => {
-  if (!code.value) return ''
-  const { href } = router.resolve({ name: 'personal-attempt', params: { id: props.attempt.id }, hash: `#${code.value.code}` })
-  return new URL(href, window.location.origin).href
-})
+const url = computed(() => code.value ? personalQrUrl(router, props.attempt.id, code.value.code) : '')
 
 async function changeAccess(action) {
   if (busy.value) return

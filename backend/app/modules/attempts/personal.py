@@ -9,18 +9,21 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sk_common.audit import record
 from sk_common.deps import Db
+from sk_common.people.models import Person
 from sk_common.security import hash_secret, new_secret, now_utc
+from sqlalchemy import select
+from sqlalchemy.orm import raiseload
 
 from app.core.config import settings
 from app.modules.attempts import service
-from app.modules.attempts.models import STATUS_SUBMITTED, Attempt
+from app.modules.attempts.models import STATUS_SUBMITTED, Assignment, Attempt
 from app.modules.attempts.router import attempt_out
 from app.modules.attempts.schemas import AnswerIn, AnswerOut, MyAttemptOut, StartIn
 from app.modules.staff.permissions import PsychologistUser
 
 PREFIX = '/v1/personal-attempts'
 router = APIRouter(prefix=PREFIX, tags=['personal attempts'])
-management_router = APIRouter(prefix='/v1/attempts', tags=['psychologists'])
+management_router = APIRouter(prefix='/v1', tags=['psychologists'])
 COOKIE = 'skd_personal'
 TOKEN_PATTERN = re.compile(r'[A-Za-z0-9_-]{43}')
 CODE_AGE = timedelta(hours=1)
@@ -37,6 +40,18 @@ class CodeOut(BaseModel):
     expires_at: datetime
 
 
+class PrintCode(BaseModel):
+    attempt_id: int
+    full_name: str
+    code: str
+
+
+class PrintCodesOut(BaseModel):
+    codes: list[PrintCode]
+    expires_at: datetime
+    active_sessions: int
+
+
 def _unavailable() -> HTTPException:
     return HTTPException(
         status.HTTP_404_NOT_FOUND, 'Личный QR-код недоступен. Попросите психолога выдать новый.', NO_STORE
@@ -47,31 +62,78 @@ def _valid(key: str, stored_hash: str | None) -> bool:
     return bool(stored_hash and TOKEN_PATTERN.fullmatch(key) and compare_digest(stored_hash, hash_secret(key)))
 
 
-def _access_until(attempt: Attempt, duration: timedelta) -> datetime:
+def _access_until(assignment: Assignment, duration: timedelta) -> datetime:
     expiry = now_utc() + duration
-    deadline = attempt.assignment.closes_at
+    deadline = assignment.closes_at
     return min(expiry, deadline) if deadline else expiry
 
 
-@management_router.post('/{attempt_id}/personal-access', response_model=CodeOut, summary='Выдать личный QR-код')
+def _issue_code(attempt: Attempt, expires_at: datetime) -> str:
+    code = new_secret()
+    attempt.personal_code_hash = hash_secret(code)
+    attempt.personal_session_hash = None
+    attempt.personal_access_until = expires_at
+    return code
+
+
+@management_router.post(
+    '/attempts/{attempt_id}/personal-access', response_model=CodeOut, summary='Выдать личный QR-код'
+)
 async def issue(attempt_id: int, db: Db, user: PsychologistUser, response: Response) -> CodeOut:
     attempt = await service.find_attempt(db, attempt_id, lock=True)
     if attempt is None or attempt.person is None or not attempt.person.is_active:
         raise _unavailable()
     if attempt.status == STATUS_SUBMITTED or not service.assignment_is_open(attempt.assignment):
         raise HTTPException(status.HTTP_409_CONFLICT, 'Личный QR-код можно выдать для открытой попытки', NO_STORE)
-    code = new_secret()
-    expires_at = _access_until(attempt, CODE_AGE)
-    attempt.personal_code_hash = hash_secret(code)
-    attempt.personal_session_hash = None
-    attempt.personal_access_until = expires_at
+    expires_at = _access_until(attempt.assignment, CODE_AGE)
+    code = _issue_code(attempt, expires_at)
     record(db, 'attempt.personal_access.issue', 'attempt', attempt.id, user.id)
     await db.commit()
     response.headers.update(NO_STORE)
     return CodeOut(code=code, expires_at=expires_at)
 
 
-@management_router.delete('/{attempt_id}/personal-access', status_code=204, summary='Отозвать личный QR-код')
+@management_router.post(
+    '/assignments/{assignment_id}/personal-access',
+    response_model=PrintCodesOut,
+    summary='Выпустить QR для печати',
+)
+async def issue_print_codes(assignment_id: int, db: Db, user: PsychologistUser, response: Response) -> PrintCodesOut:
+    assignment = await db.scalar(
+        select(Assignment).options(raiseload('*')).where(Assignment.id == assignment_id).with_for_update()
+    )
+    if assignment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Выдача не найдена', NO_STORE)
+    if assignment.guest_name_policy or not service.assignment_is_open(assignment):
+        raise HTTPException(status.HTTP_409_CONFLICT, 'Личные QR-коды доступны для открытых именных выдач', NO_STORE)
+
+    rows = await db.execute(
+        select(Attempt, Person)
+        .join(Person, Person.id == Attempt.person_id)
+        .options(raiseload('*'))
+        .where(Attempt.assignment_id == assignment_id, Attempt.status != STATUS_SUBMITTED, Person.is_active.is_(True))
+        .order_by(Attempt.id)
+        .with_for_update(of=Attempt)
+    )
+    now = now_utc()
+    expires_at = _access_until(assignment, CODE_AGE)
+    active_sessions = 0
+    codes: list[PrintCode] = []
+    for attempt, person in rows:
+        if attempt.personal_session_hash and attempt.personal_access_until and attempt.personal_access_until > now:
+            active_sessions += 1
+            continue
+        code = _issue_code(attempt, expires_at)
+        codes.append(PrintCode(attempt_id=attempt.id, full_name=person.full_name, code=code))
+    codes.sort(key=lambda code: code.full_name.casefold())
+    if codes:
+        record(db, 'assignment.personal_access.print', 'assignment', assignment_id, user.id, issued_count=len(codes))
+        await db.commit()
+    response.headers.update(NO_STORE)
+    return PrintCodesOut(codes=codes, expires_at=expires_at, active_sessions=active_sessions)
+
+
+@management_router.delete('/attempts/{attempt_id}/personal-access', status_code=204, summary='Отозвать личный QR-код')
 async def revoke(attempt_id: int, db: Db, user: PsychologistUser) -> Response:
     attempt = await service.find_attempt(db, attempt_id, lock=True)
     if attempt is None or attempt.person_id is None:
@@ -107,7 +169,7 @@ async def redeem(attempt_id: int, payload: CodeIn, response: Response, db: Db) -
     session_key = new_secret()
     attempt.personal_code_hash = None
     attempt.personal_session_hash = hash_secret(session_key)
-    attempt.personal_access_until = _access_until(attempt, SESSION_AGE)
+    attempt.personal_access_until = _access_until(attempt.assignment, SESSION_AGE)
     await db.commit()
     response.headers.update(NO_STORE)
     response.set_cookie(

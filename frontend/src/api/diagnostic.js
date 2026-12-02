@@ -30,6 +30,7 @@ export const setBirthDate = (personId, birthDate) => put(`/v1/persons/${personId
 export const listAssignments = () => get('/v1/assignments')
 export const createAssignment = (body) => post('/v1/assignments', body)
 export const getAssignment = (id) => get(`/v1/assignments/${id}`)
+export const issuePrintCodes = (id) => post(`/v1/assignments/${id}/personal-access`)
 export const updateAssignment = (id, body) => patch(`/v1/assignments/${id}`, body)
 export const deleteAssignment = (id) => http.delete(`/v1/assignments/${id}`)
 export const syncAssignment = (id) => post(`/v1/assignments/${id}/sync`)
