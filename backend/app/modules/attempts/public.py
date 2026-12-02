@@ -129,6 +129,7 @@ async def start_guest_attempt(
             raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Укажите пол: он нужен для расчёта результата')
         attempt = Attempt(
             assignment=assignment,
+            status=STATUS_ASSIGNED,
             guest_key_hash=_key_hash(key),
             guest_name=name or None,
             guest_gender=payload.gender if _needs_gender(assignment) else None,

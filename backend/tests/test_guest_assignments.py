@@ -39,6 +39,7 @@ async def test_public_link_keeps_each_browser_attempt_separate(db, client):
         assert all(response.status_code == 200 for response in starts), [response.text for response in starts]
         attempt = starts[0].json()
         assert starts[1].json()['id'] == attempt['id']
+        assert all(response.json()['status'] == 'in_progress' for response in starts)
         question = attempt['questions'][0]
         answer_path = f'{link}/answers/{question["id"]}'
         ranking = [option['id'] for option in question['options']]
@@ -53,6 +54,7 @@ async def test_public_link_keeps_each_browser_attempt_separate(db, client):
         second_attempt = await second.post(f'{link}/start', json={})
         assert second_attempt.status_code == 200, second_attempt.text
         assert second_attempt.json()['id'] != attempt['id']
+        assert second_attempt.json()['status'] == 'in_progress'
         assert second_attempt.json()['answers'] == []
         assert (await first.get(f'/api/v1/attempts/{attempt["id"]}')).status_code == 401
 
