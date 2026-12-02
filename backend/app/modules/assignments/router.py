@@ -21,12 +21,12 @@ from app.modules.assignments.schemas import (
     AssignmentIn,
     AssignmentOut,
     AssignmentPatch,
-    AssignmentSyncIn,
     AssignmentSyncOut,
     AttemptDetail,
     AttemptRow,
     BirthDateIn,
     ClassOut,
+    ParticipantOut,
     PersonEditIn,
     PersonEditOut,
     PsychologistOut,
@@ -111,6 +111,31 @@ async def search_students(
         .limit(20)
     )
     return [_student(p) for p in rows.unique()]
+
+
+@router.get('/participants', response_model=list[ParticipantOut], summary='Найти участника по ФИО')
+async def search_participants(
+    db: Db, _: PsychologistUser, q: Annotated[str, Query(min_length=2, max_length=100)]
+) -> list[ParticipantOut]:
+    words = q.split()
+    if not words:
+        return []
+    full_name = func.concat_ws(' ', Person.last_name, Person.first_name, Person.middle_name)
+    rows = await db.scalars(
+        select(Person)
+        .where(Person.is_active.is_(True), *(full_name.icontains(word, autoescape=True) for word in words))
+        .order_by(Person.last_name, Person.first_name, Person.id)
+        .limit(20)
+    )
+    return [
+        ParticipantOut(
+            person_id=p.id,
+            full_name=p.full_name,
+            class_name=p.study_class.name if p.study_class else None,
+            email=p.email,
+        )
+        for p in rows.unique()
+    ]
 
 
 async def _external_person(db, person_id: int) -> Person:
@@ -225,6 +250,7 @@ def _assignment_out(assignment: Assignment, counts) -> AssignmentOut:
         needs_birth_date=attempts_service.needs_birth_date(assignment.test),
         class_id=assignment.class_id,
         class_name=assignment.study_class.name if assignment.study_class else None,
+        guest_name_policy=assignment.guest_name_policy,
         is_active=assignment.is_active,
         closes_at=assignment.closes_at,
         created_at=assignment.created_at,
@@ -240,7 +266,15 @@ def _row(attempt: Attempt) -> AttemptRow:
     return AttemptRow(
         id=attempt.id,
         status=attempt.status,
-        student=_student(attempt.person),
+        student=_student(attempt.person)
+        if attempt.person
+        else StudentOut(
+            person_id=None,
+            full_name=attempt.participant_name,
+            class_name=None,
+            birth_date=attempt.birth_date,
+            gender=attempt.guest_gender,
+        ),
         started_at=attempt.started_at,
         submitted_at=attempt.submitted_at,
         duration=attempt.duration,
@@ -260,7 +294,11 @@ async def _assignment(db, assignment_id: int) -> Assignment:
 async def _detail(db, assignment: Assignment) -> AssignmentDetail:
     counts = (await service.status_counts(db, [assignment.id]))[assignment.id]
     attempts = await service.assignment_attempts(db, assignment.id)
-    return AssignmentDetail(**_assignment_out(assignment, counts).model_dump(), attempts=[_row(a) for a in attempts])
+    return AssignmentDetail(
+        **_assignment_out(assignment, counts).model_dump(),
+        attempts=[_row(a) for a in attempts],
+        public_token=assignment.public_token if assignment.guest_name_policy else None,
+    )
 
 
 @router.get('/assignments', response_model=list[AssignmentOut], summary='Выдачи методик')
@@ -272,7 +310,7 @@ async def list_assignments(db: Db, _: PsychologistUser) -> list[AssignmentOut]:
 
 @router.post('/assignments', response_model=AssignmentDetail, status_code=201, summary='Выдать методику классу')
 async def create_assignment(payload: AssignmentIn, db: Db, user: PsychologistUser) -> AssignmentDetail:
-    assignment = await service.create_assignment(db, user, payload.test_id, payload.class_id, payload.title)
+    assignment = await service.create_assignment(db, user, payload)
     record(db, 'assignment.create', 'assignment', assignment.id, user.id, test_id=payload.test_id)
     await db.commit()
     return await _detail(db, assignment)
@@ -310,18 +348,11 @@ async def sync_class(
     db: Db,
     user: PsychologistUser,
     skolstream: Annotated[SkolstreamClient, Depends(get_skolstream_client)],
-    payload: AssignmentSyncIn | None = None,
 ) -> AssignmentSyncOut:
     assignment = await _assignment(db, assignment_id)
     study_class = assignment.study_class
     if study_class is None:
-        if payload is None:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Выберите класс для этой выдачи')
-        study_class = await db.get(StudyClass, payload.class_id)
-        if study_class is None or not study_class.is_active:
-            raise service.not_found('Класс не найден')
-    elif payload is not None and payload.class_id != study_class.id:
-        raise HTTPException(status.HTTP_409_CONFLICT, 'К выдаче уже привязан другой класс')
+        raise HTTPException(status.HTTP_409_CONFLICT, 'У этой выдачи нет класса')
     added = await service.sync_class(db, assignment, study_class, skolstream)
     record(db, 'assignment.sync', 'assignment', assignment.id, user.id, class_id=study_class.id, added=added)
     await db.commit()
@@ -331,11 +362,9 @@ async def sync_class(
 @router.post('/assignments/{assignment_id}/students', response_model=AssignmentDetail, summary='Добавить учеников')
 async def add_students(assignment_id: int, payload: AddStudentsIn, db: Db, _: PsychologistUser) -> AssignmentDetail:
     assignment = await _assignment(db, assignment_id)
-    found = set(
-        await db.scalars(select(Person.id).where(Person.id.in_(payload.person_ids), Person.is_student.is_(True)))
-    )
-    if found != set(payload.person_ids):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Ученик не найден')
+    if assignment.guest_name_policy:
+        raise HTTPException(status.HTTP_409_CONFLICT, 'Участники этой выдачи начинают диагностику по ссылке')
+    await service.check_participants(db, payload.person_ids)
     await service.add_students(db, assignment, payload.person_ids)
     await db.commit()
     return await _detail(db, assignment)

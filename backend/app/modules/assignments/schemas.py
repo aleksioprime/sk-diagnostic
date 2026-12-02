@@ -1,7 +1,9 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+
+from app.modules.attempts.schemas import GuestNamePolicy
 
 
 class ORMModel(BaseModel):
@@ -48,8 +50,16 @@ class PersonEditOut(BaseModel):
 
 class AssignmentIn(BaseModel):
     test_id: int
-    class_id: int
+    class_id: int | None = Field(default=None, gt=0)
+    person_ids: list[int] = Field(default_factory=list, max_length=100)
+    guest_name_policy: GuestNamePolicy | None = None
     title: str = Field(default='', max_length=500)
+
+    @model_validator(mode='after')
+    def check_recipients(self):
+        if sum((self.class_id is not None, bool(self.person_ids), self.guest_name_policy is not None)) != 1:
+            raise ValueError('Выберите один вариант: класс, участников или выдачу по ссылке')
+        return self
 
 
 class AssignmentPatch(BaseModel):
@@ -67,6 +77,7 @@ class AssignmentOut(BaseModel):
     needs_birth_date: bool = False
     class_id: int | None
     class_name: str | None
+    guest_name_policy: GuestNamePolicy | None = None
     is_active: bool
     closes_at: datetime | None
     created_at: datetime
@@ -77,11 +88,18 @@ class AssignmentOut(BaseModel):
 
 
 class StudentOut(BaseModel):
-    person_id: int
+    person_id: int | None
     full_name: str
     class_name: str | None
     birth_date: date | None
     gender: str | None
+
+
+class ParticipantOut(BaseModel):
+    person_id: int
+    full_name: str
+    class_name: str | None
+    email: str | None
 
 
 class AttemptRow(BaseModel):
@@ -98,10 +116,7 @@ class AttemptRow(BaseModel):
 
 class AssignmentDetail(AssignmentOut):
     attempts: list[AttemptRow]
-
-
-class AssignmentSyncIn(BaseModel):
-    class_id: int = Field(gt=0)
+    public_token: str | None = None
 
 
 class AssignmentSyncOut(AssignmentDetail):

@@ -1,6 +1,9 @@
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+GuestNamePolicy = Literal['hidden', 'optional', 'required']
 
 
 class ORMModel(BaseModel):
@@ -76,6 +79,11 @@ class StartIn(BaseModel):
     birth_date: date | None = None
 
 
+class GuestStartIn(StartIn):
+    full_name: str = Field(default='', max_length=300)
+    gender: Literal['male', 'female'] | None = None
+
+
 class MyAttemptBrief(BaseModel):
     id: int
     status: str
@@ -90,3 +98,9 @@ class MyAttemptBrief(BaseModel):
 class MyAttemptOut(MyAttemptBrief):
     questions: list[QuestionOut]
     answers: list[AnswerOut]
+
+
+class GuestAttemptOut(MyAttemptOut):
+    id: int | None
+    guest_name_policy: GuestNamePolicy
+    needs_gender: bool = False

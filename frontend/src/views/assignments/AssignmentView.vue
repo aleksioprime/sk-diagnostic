@@ -1,11 +1,11 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
 import {
-  addStudents, deleteAttempt, exportUrl, getAssignment, listClasses, recalculateAssignment,
-  searchStudents, syncAssignment, updateAssignment,
+  addStudents, deleteAttempt, exportUrl, getAssignment, recalculateAssignment, syncAssignment, updateAssignment,
 } from '@/api/diagnostic'
-import { errorMessage, UiBadge, UiBreadcrumbs, UiButton, UiCard, UiConfirm, UiInput, UiSelect, UiTable } from 'sk-ui'
+import { errorMessage, UiBadge, UiBreadcrumbs, UiButton, UiConfirm, UiCopyField, UiDialog, UiTable } from 'sk-ui'
+import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
 import { STATUS_TITLES, STATUS_TONES, formatDateTime } from '@/utils/format'
 
 const props = defineProps({ id: { type: String, required: true } })
@@ -14,12 +14,17 @@ const assignment = ref(null)
 const error = ref('')
 const notice = ref('')
 const busy = ref('')
-const query = ref('')
-const matches = ref([])
-const removal = ref(null) // попытка ученика, которую подтверждают
-const classes = ref(null)
-const classId = ref(null)
-const loadingClasses = ref(false)
+const router = useRouter()
+const removal = ref(null)
+const adding = ref(false)
+const selected = ref([])
+const addError = ref('')
+const participantLabel = computed(() => assignment.value?.class_id ? 'Ученики' : 'Участники')
+const publicUrl = computed(() => {
+  const token = assignment.value?.public_token
+  if (!token) return ''
+  return new URL(router.resolve({ name: 'guest-attempt', params: { token } }).href, window.location.origin).href
+})
 
 // Колонки сводки: первые показатели результата (уровень, ВК и т. п.)
 const summaryLabels = computed(() => {
@@ -27,15 +32,12 @@ const summaryLabels = computed(() => {
   return [...keys].slice(0, 4)
 })
 const columns = computed(() => [
-  { key: 'student', label: 'Ученик', primary: true },
+  { key: 'student', label: assignment.value?.class_id ? 'Ученик' : 'Участник', primary: true },
   { key: 'status', label: 'Статус' },
   ...summaryLabels.value.map((label, index) => ({ key: `summary-${index}`, label })),
   { key: 'actions', label: 'Действия', mobileLabel: false },
 ])
-const found = computed(() => {
-  const enrolled = new Set(assignment.value?.attempts.map((attempt) => attempt.student.person_id))
-  return matches.value.filter((person) => !enrolled.has(person.person_id))
-})
+const enrolled = computed(() => assignment.value?.attempts.map((attempt) => attempt.student.person_id) ?? [])
 
 onMounted(load)
 
@@ -62,34 +64,33 @@ async function act(name, action, success) {
   }
 }
 
-async function showClassOptions() {
-  loadingClasses.value = true
-  error.value = ''
-  try {
-    classes.value = await listClasses()
-  } catch (e) {
-    error.value = errorMessage(e)
-  } finally {
-    loadingClasses.value = false
-  }
-}
-
-function sync() {
-  const selectedClass = assignment.value.class_id ? undefined : classId.value
-  if (!assignment.value.class_id && !selectedClass) return
-  return act('sync', () => syncAssignment(props.id, selectedClass), ({ added }) => {
-    const result = added ? `Добавлено учеников: ${added}` : 'Новых учеников в классе нет'
-    return selectedClass ? `Класс привязан. ${result}` : result
-  })
-}
+const sync = () => act('sync', () => syncAssignment(props.id), ({ added }) =>
+  added ? `Добавлено учеников: ${added}` : 'Новых учеников в классе нет')
 const recalc = () => act('recalc', () => recalculateAssignment(props.id), 'Результаты пересчитаны')
 const toggle = () =>
   act('toggle', () => updateAssignment(props.id, { is_active: !assignment.value.is_active }), assignment.value.is_active ? 'Выдача закрыта' : 'Выдача снова открыта')
 
-async function addStudent(person) {
-  query.value = ''
-  matches.value = []
-  await act('add', () => addStudents(props.id, [person.person_id]), `${person.full_name} добавлен(а)`)
+function openPicker() {
+  selected.value = []
+  addError.value = ''
+  adding.value = true
+}
+
+async function addParticipants() {
+  if (!selected.value.length || busy.value) return
+  busy.value = 'add'
+  addError.value = ''
+  error.value = ''
+  notice.value = ''
+  try {
+    assignment.value = await addStudents(props.id, selected.value.map((person) => person.person_id))
+    notice.value = `Добавлено участников: ${selected.value.length}`
+    adding.value = false
+  } catch (e) {
+    addError.value = errorMessage(e)
+  } finally {
+    busy.value = ''
+  }
 }
 
 async function remove() {
@@ -100,28 +101,11 @@ async function remove() {
       await deleteAttempt(attempt.id)
       return getAssignment(props.id)
     },
-    'Ученик убран',
+    'Участник убран из выдачи',
   )
   removal.value = null
 }
 
-watch(query, (value, _, onCleanup) => {
-  matches.value = []
-  if (value.trim().length < 2) return
-  let cancelled = false
-  const timer = setTimeout(async () => {
-    try {
-      const results = await searchStudents(value.trim())
-      if (!cancelled) matches.value = results
-    } catch {
-      if (!cancelled) matches.value = []
-    }
-  }, 300)
-  onCleanup(() => {
-    cancelled = true
-    clearTimeout(timer)
-  })
-})
 </script>
 
 <template>
@@ -143,7 +127,7 @@ watch(query, (value, _, onCleanup) => {
           <h1 class="text-2xl font-bold">{{ assignment.title }}</h1>
           <p class="mt-2 flex flex-wrap gap-2">
             <UiBadge :tone="assignment.is_active ? 'success' : 'neutral'">{{ assignment.is_active ? 'Идёт' : 'Закрыта' }}</UiBadge>
-            <UiBadge>Завершили {{ assignment.submitted }} из {{ assignment.total }}</UiBadge>
+            <UiBadge class="whitespace-nowrap">Завершили {{ assignment.submitted }}<template v-if="!assignment.guest_name_policy"> из {{ assignment.total }}</template></UiBadge>
             <UiBadge v-if="assignment.in_progress" tone="warning">В процессе {{ assignment.in_progress }}</UiBadge>
           </p>
         </div>
@@ -155,31 +139,28 @@ watch(query, (value, _, onCleanup) => {
       </div>
 
       <div class="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <h2 class="text-lg font-semibold">Ученики</h2>
-        <UiButton v-if="assignment.class_id" :disabled="!!busy" :loading="busy === 'sync'" @click="sync">
-          Синхронизировать класс
-        </UiButton>
-        <UiButton v-else-if="classes === null" :disabled="!!busy" :loading="loadingClasses" @click="showClassOptions">
-          Привязать класс
-        </UiButton>
+        <h2 class="text-lg font-semibold">{{ participantLabel }}</h2>
+        <UiCopyField v-if="publicUrl" :value="publicUrl" variant="link" label="Ссылка на диагностику" />
+        <div v-else class="flex flex-wrap gap-2">
+          <UiButton v-if="assignment.class_id" :disabled="!!busy" :loading="busy === 'sync'" @click="sync">
+            Синхронизировать класс
+          </UiButton>
+          <UiButton :disabled="!!busy" @click="openPicker">Добавить участников</UiButton>
+        </div>
       </div>
 
-      <UiCard v-if="!assignment.class_id && classes !== null" class="mt-3">
-        <form v-if="classes.length" class="grid gap-3" @submit.prevent="sync">
-          <p class="text-sm text-ink-muted">Выберите класс этой выдачи. Ученики из актуального состава класса получат диагностику, а имеющиеся попытки сохранятся.</p>
+      <UiDialog v-model:open="adding" title="Добавить участников" :busy="busy === 'add'">
+        <form class="grid gap-4" @submit.prevent="addParticipants">
+          <AssignmentParticipantPicker v-model="selected" :excluded="enrolled" :disabled="busy === 'add'" />
+          <p v-if="addError" role="alert" class="text-sm text-red-700">{{ addError }}</p>
           <div class="flex flex-wrap items-center gap-2">
-            <UiSelect v-model="classId" aria-label="Класс выдачи" :disabled="!!busy">
-              <option :value="null">Выберите класс</option>
-              <option v-for="item in classes" :key="item.id" :value="item.id">{{ item.name }}</option>
-            </UiSelect>
-            <UiButton type="submit" variant="primary" :disabled="!classId || !!busy" :loading="busy === 'sync'">Привязать и синхронизировать</UiButton>
-            <UiButton variant="ghost" :disabled="!!busy" @click="(classes = null), (classId = null)">Отмена</UiButton>
+            <UiButton type="submit" variant="primary" :disabled="!selected.length" :loading="busy === 'add'">Добавить</UiButton>
+            <UiButton variant="ghost" :disabled="busy === 'add'" @click="adding = false">Отмена</UiButton>
           </div>
         </form>
-        <p v-else class="text-sm text-ink-muted">В справочнике нет классов текущего учебного года.</p>
-      </UiCard>
+      </UiDialog>
 
-      <UiTable v-if="assignment.attempts.length" class="mt-3" label="Ученики в выдаче" :columns="columns" :rows="assignment.attempts">
+      <UiTable v-if="assignment.attempts.length" class="mt-3" :label="`${participantLabel} в выдаче`" :columns="columns" :rows="assignment.attempts">
         <template #cell-student="{ row: attempt }">
           <RouterLink v-if="attempt.status === 'submitted'" :to="{ name: 'attempt', params: { id: attempt.id } }" class="font-medium text-brand-700 hover:underline">
             {{ attempt.student.full_name }}
@@ -188,34 +169,38 @@ watch(query, (value, _, onCleanup) => {
           <span v-if="!attempt.student.birth_date && assignment.needs_birth_date" class="block text-xs text-amber-700">нет даты рождения</span>
         </template>
         <template #cell-status="{ row: attempt }">
-          <UiBadge :tone="attempt.result_status === 'error' ? 'danger' : STATUS_TONES[attempt.status]">
-            {{ attempt.result_status === 'error' ? 'Ошибка расчёта' : STATUS_TITLES[attempt.status] }}
-          </UiBadge>
-          <span v-if="attempt.submitted_at" class="mt-1 block text-xs text-ink-muted">{{ formatDateTime(attempt.submitted_at) }}</span>
+          <div class="w-max whitespace-nowrap">
+            <UiBadge :tone="attempt.result_status === 'error' ? 'danger' : STATUS_TONES[attempt.status]">
+              {{ attempt.result_status === 'error' ? 'Ошибка расчёта' : STATUS_TITLES[attempt.status] }}
+            </UiBadge>
+            <span v-if="attempt.submitted_at" class="mt-1 block text-xs text-ink-muted">{{ formatDateTime(attempt.submitted_at) }}</span>
+          </div>
         </template>
         <template v-for="(label, index) in summaryLabels" :key="label" #[`cell-summary-${index}`]="{ row: attempt }">
           {{ attempt.summary[label] }}
         </template>
         <template #cell-actions="{ row: attempt }">
-          <UiButton v-if="attempt.status === 'assigned'" size="sm" variant="danger-outline" :disabled="!!busy" @click="removal = attempt">Убрать</UiButton>
+          <UiButton
+            v-if="attempt.status === 'assigned'"
+            size="sm"
+            variant="danger-outline"
+            class="w-8 px-0!"
+            :aria-label="`Убрать из выдачи: ${attempt.student.full_name}`"
+            title="Убрать из выдачи"
+            :disabled="!!busy"
+            @click="removal = attempt"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="size-4" aria-hidden="true">
+              <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+            </svg>
+          </UiButton>
         </template>
       </UiTable>
-      <p v-else class="mt-3 rounded-card border border-line bg-surface px-4 py-8 text-center text-ink-muted">В выдаче пока нет учеников.</p>
-
-      <div class="relative mt-6 max-w-md">
-        <UiInput v-model="query" label="Добавить ученика" type="search" placeholder="Фамилия ученика" :disabled="!!busy" />
-        <ul v-if="found.length" class="absolute inset-x-0 z-10 mt-1 max-h-64 overflow-auto rounded-control border border-line bg-surface shadow-lg">
-          <li v-for="person in found" :key="person.person_id">
-            <button type="button" class="w-full px-3 py-2 text-left hover:bg-brand-50" :disabled="!!busy" @click="addStudent(person)">
-              {{ person.full_name }} <span class="text-xs text-ink-muted">{{ person.class_name }}</span>
-            </button>
-          </li>
-        </ul>
-      </div>
+      <p v-else class="mt-3 rounded-card border border-line bg-surface px-4 py-8 text-center text-ink-muted">В выдаче пока нет участников.</p>
 
       <UiConfirm
         :open="!!removal"
-        title="Убрать ученика из выдачи?"
+        title="Убрать участника из выдачи?"
         confirm-label="Убрать"
         variant="danger"
         :loading="busy === 'remove'"

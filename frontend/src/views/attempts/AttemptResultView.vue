@@ -57,7 +57,8 @@ async function saveBirthDateAndRecalculate() {
       <p class="mt-2 text-sm text-ink-muted">{{ attempt.test_title }}</p>
       <h1 class="text-2xl font-bold">{{ attempt.student.full_name }}</h1>
       <p class="mt-1 text-sm text-ink-muted">
-        {{ attempt.student.class_name || 'Класс не указан' }} · дата рождения: {{ formatDate(attempt.student.birth_date) }} · завершена
+        <template v-if="attempt.student.class_name">{{ attempt.student.class_name }} · </template>
+        <template v-if="attempt.student.birth_date">Дата рождения: {{ formatDate(attempt.student.birth_date) }} · </template>Завершена
         {{ formatDateTime(attempt.submitted_at) }} · {{ formatDuration(attempt.duration) }}
       </p>
 
@@ -69,14 +70,14 @@ async function saveBirthDateAndRecalculate() {
         <component :is="template" v-else-if="template && attempt.result" :data="attempt.result" />
       </UiCard>
 
-      <form class="mt-4 flex flex-wrap items-end gap-3" @submit.prevent="saveBirthDateAndRecalculate">
+      <form v-if="attempt.student.person_id" class="mt-4 flex flex-wrap items-end gap-3" @submit.prevent="saveBirthDateAndRecalculate">
         <UiInput v-model="birthDate" label="Дата рождения ученика" type="date" />
         <UiButton type="submit" :loading="busy">Сохранить и пересчитать</UiButton>
       </form>
 
       <section class="mt-6">
         <button type="button" class="font-medium text-brand-700" :aria-expanded="showAnswers" @click="showAnswers = !showAnswers">
-          {{ showAnswers ? 'Скрыть ответы' : `Ответы ученика (${attempt.answers.length})` }}
+          {{ showAnswers ? 'Скрыть ответы' : `Ответы (${attempt.answers.length})` }}
         </button>
         <ol v-if="showAnswers" class="mt-3 grid gap-2">
           <li v-for="answer in attempt.answers" :key="answer.question_id" class="rounded-control border border-line bg-surface px-3 py-2 text-sm">

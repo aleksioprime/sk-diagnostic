@@ -35,7 +35,7 @@ async def test_psychologist_assigns_class(db, client):
     assert tests[0]['needs_birth_date'] is True and tests[0]['questions_count'] == 40
 
     assignment = await _assign(db, client, test, study_class)
-    assert assignment['title'] == 'Диагностика мотивации учения — 7В'
+    assert assignment['title'] == 'Диагностика мотивации учения - 7В'
     assert assignment['total'] == 3 and assignment['assigned'] == 3
     assert [a['student']['full_name'] for a in assignment['attempts']][0] == 'Ученик1 Тест'
 
@@ -191,32 +191,64 @@ async def test_sync_class_fetches_new_student_from_skolstream(db, client, skolst
         assert [attempt['id'] for attempt in mine] == [a['id'] for a in result['attempts'] if a['id'] != attempt_id]
 
 
-async def test_imported_assignment_can_link_class_after_skolstream_recovers(db, client, skolstream, monkeypatch):
+async def test_unlinked_assignment_accepts_participants_without_linking_class(db, client):
     await login_psychologist(db, client)
     test = await ranking_test(db)
-    study_class, _ = await school_class(db, students=0)
-    study_class.skolstream_id = UUID(CLASS_ID)
+    study_class, students = await school_class(db, students=1)
     assignment = Assignment(test_id=test.id, title='Перенесённая выдача')
     db.add(assignment)
     await db.commit()
     url = f'/api/v1/assignments/{assignment.id}'
 
+    assert (await client.post(f'{url}/sync', json={'class_id': study_class.id})).status_code == 409
+    updated = await client.post(f'{url}/students', json={'person_ids': [students[0].id]})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()['class_id'] is None
+    assert updated.json()['total'] == 1
+
+
+async def test_class_sync_preserves_attempts_if_skolstream_is_unavailable(db, client, skolstream, monkeypatch):
+    await login_psychologist(db, client)
+    test = await ranking_test(db)
+    study_class, _ = await school_class(db, students=1)
+    study_class.skolstream_id = UUID(CLASS_ID)
+    await db.commit()
+    assignment = await _assign(db, client, test, study_class)
+    url = f'/api/v1/assignments/{assignment["id"]}'
+
     async def unavailable():
         raise SkolstreamError('SkolStream недоступен')
 
-    assert (await client.post(f'{url}/sync')).status_code == 400
-    body = {'class_id': study_class.id}
-    with monkeypatch.context() as patch:
-        patch.setattr(skolstream, 'fetch_directory', unavailable)
-        assert (await client.post(f'{url}/sync', json=body)).status_code == 502
-    assert (await client.get(url)).json()['class_id'] is None
+    monkeypatch.setattr(skolstream, 'fetch_directory', unavailable)
+    assert (await client.post(f'{url}/sync')).status_code == 502
+    assert (await client.get(url)).json()['attempts'] == assignment['attempts']
 
-    linked = await client.post(f'{url}/sync', json=body)
-    assert linked.status_code == 200, linked.text
-    assert linked.json()['class_id'] == study_class.id
-    assert linked.json()['class_name'] == study_class.name
-    assert linked.json()['added'] == 1
-    assert (await client.post(f'{url}/sync', json={'class_id': study_class.id + 1})).status_code == 409
+
+async def test_named_assignment_searches_full_name_and_issues_only_to_selected_people(db, client):
+    await login_psychologist(db, client)
+    test = await ranking_test(db)
+    study_class, others = await school_class(db, students=1)
+    person = Person(last_name='Орлова', first_name='Анна', middle_name='Ивановна', email='candidate@example.org')
+    db.add(person)
+    await db.commit()
+
+    matches = await client.get('/api/v1/participants', params={'q': 'Орлова Анна Ивановна'})
+    assert matches.status_code == 200, matches.text
+    assert [item['person_id'] for item in matches.json()] == [person.id]
+    payload = {'test_id': test.id, 'person_ids': [person.id]}
+    response = await client.post('/api/v1/assignments', json=payload)
+    assert response.status_code == 201, response.text
+    assert response.json()['class_id'] is None
+    assert response.json()['public_token'] is None
+    assert [item['student']['person_id'] for item in response.json()['attempts']] == [person.id]
+    mixed = await client.post('/api/v1/assignments', json={**payload, 'class_id': study_class.id})
+    assert mixed.status_code == 422
+    async with other_client(client) as participant:
+        await login_student(db, participant, person)
+        assert len((await participant.get('/api/v1/my/attempts')).json()) == 1
+    async with other_client(client) as other:
+        await login_student(db, other, others[0])
+        assert (await other.get('/api/v1/my/attempts')).json() == []
 
 
 async def test_access_rules(db, client):
