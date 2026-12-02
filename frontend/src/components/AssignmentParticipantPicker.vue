@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, useId, watch } from 'vue'
-import { errorMessage, UiButton, UiInput } from 'sk-ui'
+import { errorMessage, UiButton, UiInput, UiScrollList, UiSelect } from 'sk-ui'
 import { listClasses, listParticipants } from '@/api/diagnostic'
 
 const props = defineProps({
@@ -49,7 +49,7 @@ watch(
     error.value = ''
     hasMore.value = true
     loading.value = true
-    if (scroller.value) scroller.value.scrollTop = 0
+    scroller.value?.scrollToTop()
 
     const typing = previous.length && q !== previous[0] && class_id === previous[1] && assignment_id === previous[2]
     const timer = typing ? setTimeout(() => loadPage(request), 250) : null
@@ -85,11 +85,6 @@ async function loadPage(request = activeRequest) {
   }
 }
 
-function onScroll(event) {
-  const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
-  if (!loading.value && !error.value && scrollHeight - scrollTop - clientHeight < 120) loadPage()
-}
-
 function toggle(person, checked) {
   if (!checked) remove(person.person_id)
   else if (!limitReached.value && !selectedIds.value.has(person.person_id)) selected.value = [...selected.value, person]
@@ -108,24 +103,23 @@ function remove(id) {
         :disabled="disabled" autofocus @keydown.enter.prevent
       />
       <div class="grid min-w-0 gap-1.5">
-        <label :for="classSelectId" class="text-sm font-medium">Класс</label>
-        <select
+        <label :id="`${classSelectId}-label`" :for="classSelectId" class="text-sm font-medium">Класс</label>
+        <UiSelect
           :id="classSelectId" v-model="classId" :disabled="disabled || loadingClasses"
-          class="h-10 w-full min-w-0 rounded-control border border-line bg-surface px-3 text-sm"
+          :aria-labelledby="`${classSelectId}-label`" class="w-full"
         >
           <option :value="null">{{ loadingClasses ? 'Загрузка…' : 'Все участники' }}</option>
           <option v-for="item in classes" :key="item.id" :value="item.id">{{ item.name }}</option>
-        </select>
+        </UiSelect>
       </div>
     </div>
     <p v-if="classError" class="flex flex-wrap items-center gap-2 text-sm text-red-700">
       <span role="alert">Не удалось загрузить классы. {{ classError }}</span>
       <UiButton size="sm" :disabled="disabled" @click="loadClasses">Повторить</UiButton>
     </p>
-    <div
-      ref="scroller" role="region" aria-label="Список участников" tabindex="0" :aria-busy="loading"
-      class="max-h-60 overflow-y-auto overscroll-contain rounded-control border border-line bg-surface sm:max-h-72"
-      @scroll.passive="onScroll"
+    <UiScrollList
+      ref="scroller" label="Список участников" :loading="loading" :has-more="hasMore && !error && !disabled"
+      class="max-h-60 sm:max-h-72" @load-more="loadPage()"
     >
       <ul v-if="matches.length" class="divide-y divide-line">
         <li v-for="person in matches" :key="person.person_id">
@@ -149,7 +143,7 @@ function remove(id) {
         <UiButton size="sm" :disabled="disabled" @click="loadPage()">Повторить</UiButton>
       </div>
       <p v-else-if="!matches.length" class="px-3 py-2 text-sm text-ink-muted">Подходящих участников нет.</p>
-    </div>
+    </UiScrollList>
     <details v-if="selected.length" class="text-sm">
       <summary class="font-medium">Выбрано: {{ selected.length }}</summary>
       <ul class="mt-2 max-h-28 divide-y divide-line overflow-y-auto rounded-control border border-line">
