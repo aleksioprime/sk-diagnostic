@@ -267,20 +267,24 @@ def _assignment_out(assignment: Assignment, counts) -> AssignmentOut:
     )
 
 
+def _attempt_student(attempt: Attempt) -> StudentOut:
+    if attempt.person:
+        return _student(attempt.person).model_copy(update={'birth_date': attempt.birth_date})
+    return StudentOut(
+        person_id=None,
+        full_name=attempt.participant_name,
+        class_name=None,
+        birth_date=attempt.birth_date,
+        gender=attempt.guest_gender,
+    )
+
+
 def _row(attempt: Attempt) -> AttemptRow:
     result = attempt.result
     return AttemptRow(
         id=attempt.id,
         status=attempt.status,
-        student=_student(attempt.person).model_copy(update={'birth_date': attempt.birth_date})
-        if attempt.person
-        else StudentOut(
-            person_id=None,
-            full_name=attempt.participant_name,
-            class_name=None,
-            birth_date=attempt.birth_date,
-            gender=attempt.guest_gender,
-        ),
+        student=_attempt_student(attempt),
         started_at=attempt.started_at,
         has_personal_access=bool(attempt.personal_access_until and attempt.personal_access_until > now_utc()),
         submitted_at=attempt.submitted_at,
@@ -464,6 +468,24 @@ async def get_attempt(attempt_id: int, db: Db, _: PsychologistUser) -> AttemptDe
         result=attempt.result.data if attempt.result else None,
         answers=answers,
     )
+
+
+@router.put('/attempts/{attempt_id}/birth-date', response_model=StudentOut, summary='Исправить дату рождения участника')
+async def set_attempt_birth_date(attempt_id: int, payload: BirthDateIn, db: Db, user: PsychologistUser) -> StudentOut:
+    attempt = await attempts_service.find_attempt(db, attempt_id, lock=True)
+    if attempt is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Попытка не найдена')
+    if payload.birth_date and payload.birth_date > date.today():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Дата рождения не может быть в будущем')
+    if attempt.person is None:
+        attempt.guest_birth_date = payload.birth_date
+    elif attempt.personal_birth_date is not None:
+        attempt.personal_birth_date = payload.birth_date
+    else:
+        attempt.person.birth_date = payload.birth_date
+    record(db, 'attempt.birth_date', 'attempt', attempt.id, user.id)
+    await db.commit()
+    return _attempt_student(attempt)
 
 
 @router.post('/attempts/{attempt_id}/recalculate', response_model=AttemptDetail, summary='Пересчитать результат')

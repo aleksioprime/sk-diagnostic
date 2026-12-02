@@ -2,10 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import {
-  addStudents, deleteAssignment, deleteAttempt, exportUrl, getAssignment, recalculateAssignment, syncAssignment, updateAssignment,
+  addStudents, deleteAssignment, deleteAttempt, exportUrl, getAssignment, recalculateAssignment, setAttemptBirthDate,
+  syncAssignment, updateAssignment,
 } from '@/api/diagnostic'
-import { errorMessage, UiBadge, UiBreadcrumbs, UiButton, UiConfirm, UiCopyField, UiDialog, UiTable } from 'sk-ui'
+import { errorMessage, UiBadge, UiBreadcrumbs, UiButton, UiConfirm, UiCopyField, UiDialog, UiInput, UiTable } from 'sk-ui'
 import AccessQrDialog from '@/components/AccessQrDialog.vue'
+import AssignmentActionsMenu from '@/components/AssignmentActionsMenu.vue'
 import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
 import PersonalQrDialog from '@/components/PersonalQrDialog.vue'
 import PrintPersonalQrDialog from '@/components/PrintPersonalQrDialog.vue'
@@ -23,6 +25,9 @@ const deleting = ref(false)
 const adding = ref(false)
 const selected = ref([])
 const addError = ref('')
+const editingBirthDate = ref(null)
+const birthDate = ref('')
+const birthDateError = ref('')
 const qrOpen = ref(false)
 const personalQr = ref(null)
 const personalQrOpen = ref(false)
@@ -147,6 +152,30 @@ function markQrIssued(ids) {
   }
 }
 
+function editBirthDate(attempt) {
+  editingBirthDate.value = attempt
+  birthDate.value = attempt.student.birth_date || ''
+  birthDateError.value = ''
+}
+
+async function saveBirthDate() {
+  if (!editingBirthDate.value || !birthDate.value || busy.value) return
+  busy.value = 'birth-date'
+  birthDateError.value = ''
+  notice.value = ''
+  try {
+    const attempt = editingBirthDate.value
+    const { birth_date } = await setAttemptBirthDate(attempt.id, birthDate.value)
+    attempt.student.birth_date = birth_date
+    editingBirthDate.value = null
+    notice.value = 'Дата рождения сохранена'
+  } catch (e) {
+    birthDateError.value = errorMessage(e)
+  } finally {
+    busy.value = ''
+  }
+}
+
 </script>
 
 <template>
@@ -172,13 +201,10 @@ function markQrIssued(ids) {
             <UiBadge v-if="assignment.in_progress" tone="warning">В процессе {{ assignment.in_progress }}</UiBadge>
           </p>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <UiButton @click="qrOpen = true">QR-код для входа</UiButton>
-          <a :href="exportUrl(props.id)" class="inline-flex h-10 items-center rounded-control bg-brand-600 px-4 font-medium text-white hover:bg-brand-700">Скачать Excel</a>
-          <UiButton :disabled="!!busy" :loading="busy === 'recalc'" @click="recalc">Пересчитать</UiButton>
-          <UiButton variant="ghost" :disabled="!!busy" :loading="busy === 'toggle'" @click="toggle">{{ assignment.is_active ? 'Закрыть' : 'Открыть снова' }}</UiButton>
-          <UiButton variant="danger-outline" :disabled="!!busy" @click="deleting = true">Удалить выдачу</UiButton>
-        </div>
+        <AssignmentActionsMenu
+          :export-url="exportUrl(props.id)" :active="assignment.is_active" :busy="busy"
+          @qr="qrOpen = true" @recalculate="recalc" @toggle="toggle" @delete="deleting = true"
+        />
       </div>
 
       <AccessQrDialog v-if="qrOpen" v-model:open="qrOpen" :url="accessUrl" />
@@ -215,13 +241,39 @@ function markQrIssued(ids) {
         </form>
       </UiDialog>
 
+      <UiDialog
+        :open="!!editingBirthDate" title="Дата рождения" :busy="busy === 'birth-date'"
+        @update:open="!$event && (editingBirthDate = null)"
+      >
+        <form v-if="editingBirthDate" class="grid gap-4" @submit.prevent="saveBirthDate">
+          <p class="font-medium">{{ editingBirthDate.student.full_name }}</p>
+          <UiInput v-model="birthDate" label="Дата рождения" type="date" required :disabled="!!busy" />
+          <p v-if="birthDateError" role="alert" class="text-sm text-red-700">{{ birthDateError }}</p>
+          <div class="flex flex-wrap gap-2">
+            <UiButton type="submit" variant="primary" :disabled="!birthDate" :loading="busy === 'birth-date'">Сохранить</UiButton>
+            <UiButton variant="ghost" :disabled="!!busy" @click="editingBirthDate = null">Отмена</UiButton>
+          </div>
+        </form>
+      </UiDialog>
+
       <UiTable v-if="assignment.attempts.length" class="mt-3" :label="`${participantLabel} в выдаче`" :columns="columns" :rows="assignment.attempts">
         <template #cell-student="{ row: attempt }">
           <RouterLink v-if="attempt.status === 'submitted'" :to="{ name: 'attempt', params: { id: attempt.id } }" class="font-medium text-brand-700 hover:underline">
             {{ attempt.student.full_name }}
           </RouterLink>
           <span v-else>{{ attempt.student.full_name }}</span>
-          <span v-if="!attempt.student.birth_date && assignment.needs_birth_date" class="block text-xs text-amber-700">нет даты рождения</span>
+          <div v-if="!attempt.student.birth_date && assignment.needs_birth_date" class="mt-1 flex flex-wrap items-center gap-1 text-xs text-amber-700">
+            <span>нет даты рождения</span>
+            <UiButton
+              size="sm" variant="ghost" class="size-7! px-0! text-ink-muted" :disabled="!!busy"
+              :aria-label="`Изменить дату рождения: ${attempt.student.full_name}`" title="Изменить дату рождения"
+              @click="editBirthDate(attempt)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="size-4" aria-hidden="true">
+                <path d="m14 5 5 5M4 20l5-1L20 8l-4-4L5 15z" />
+              </svg>
+            </UiButton>
+          </div>
         </template>
         <template #cell-status="{ row: attempt }">
           <div class="w-max whitespace-nowrap">

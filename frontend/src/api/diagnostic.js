@@ -38,6 +38,7 @@ export const addStudents = (id, personIds) => post(`/v1/assignments/${id}/studen
 export const recalculateAssignment = (id) => post(`/v1/assignments/${id}/recalculate`)
 export const exportUrl = (id) => `/api/v1/assignments/${id}/export.xlsx`
 export const getAttempt = (id) => get(`/v1/attempts/${id}`)
+export const setAttemptBirthDate = (id, birthDate) => put(`/v1/attempts/${id}/birth-date`, { birth_date: birthDate })
 export const recalculateAttempt = (id) => post(`/v1/attempts/${id}/recalculate`)
 export const deleteAttempt = (id) => http.delete(`/v1/attempts/${id}`)
 export const issuePersonalAccess = (id) => post(`/v1/attempts/${id}/personal-access`)

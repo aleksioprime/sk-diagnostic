@@ -100,7 +100,10 @@ async def test_guest_motivation_collects_the_data_required_for_scoring(db, clien
         assert (await guest.post(f'{link}/start', json={'gender': 'female'})).status_code == 400
         started = await guest.post(f'{link}/start', json={'birth_date': '2013-01-15', 'gender': 'female'})
         assert started.status_code == 200, started.text
+        birth_date_path = f'/api/v1/attempts/{started.json()["id"]}/birth-date'
+        changed = await client.put(birth_date_path, json={'birth_date': '2013-02-15'})
+        assert changed.status_code == 200 and changed.json()['person_id'] is None
     result = (await client.get(f'/api/v1/assignments/{assignment["id"]}')).json()
     assert result['total'] == 1
     student = result['attempts'][0]['student']
-    assert student['birth_date'] == '2013-01-15' and student['gender'] == 'female'
+    assert student['birth_date'] == '2013-02-15' and student['gender'] == 'female'
