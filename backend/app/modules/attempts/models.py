@@ -68,6 +68,10 @@ class Attempt(IdMixin, TimestampMixin, Base):
     guest_name: Mapped[str | None] = mapped_column(String(300))
     guest_birth_date: Mapped[date | None] = mapped_column(Date)
     guest_gender: Mapped[str | None] = mapped_column(String(10))
+    personal_code_hash: Mapped[str | None] = mapped_column(String(64))
+    personal_session_hash: Mapped[str | None] = mapped_column(String(64))
+    personal_access_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    personal_birth_date: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), default=STATUS_ASSIGNED, server_default=STATUS_ASSIGNED)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -85,7 +89,7 @@ class Attempt(IdMixin, TimestampMixin, Base):
 
     @property
     def birth_date(self) -> date | None:
-        return self.person.birth_date if self.person else self.guest_birth_date
+        return (self.personal_birth_date or self.person.birth_date) if self.person else self.guest_birth_date
 
     @property
     def participant_name(self) -> str:

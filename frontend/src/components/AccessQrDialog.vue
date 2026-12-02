@@ -3,7 +3,11 @@ import { ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import { UiButton, UiCopyField, UiDialog } from 'sk-ui'
 
-const props = defineProps({ url: { type: String, required: true } })
+const props = defineProps({
+  url: { type: String, required: true },
+  title: { type: String, default: 'Вход в диагностику' },
+  busy: { type: Boolean, default: false },
+})
 const open = defineModel('open', { type: Boolean, default: false })
 const image = ref('')
 const error = ref('')
@@ -24,10 +28,14 @@ watch([open, () => props.url], async ([visible, url], _, onCleanup) => {
 </script>
 
 <template>
-  <UiDialog v-model:open="open" title="Вход в диагностику">
+  <UiDialog v-model:open="open" :title="title" :busy="busy">
+    <slot />
     <img v-if="image" :src="image" alt="QR-код для входа в диагностику" class="mx-auto aspect-square w-full max-w-sm" />
     <p v-else-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
-    <UiCopyField :value="url" :label="url" variant="link" />
-    <UiButton class="justify-self-start" @click="open = false">Закрыть</UiButton>
+    <UiCopyField v-if="url" :value="url" :label="url" variant="link" />
+    <div class="flex flex-wrap gap-2">
+      <slot name="actions" />
+      <UiButton :disabled="busy" @click="open = false">Закрыть</UiButton>
+    </div>
   </UiDialog>
 </template>

@@ -13,6 +13,13 @@ export const routes = [
     meta: { public: true },
   },
   {
+    path: '/take/personal/:id(\\d+)',
+    name: 'personal-attempt',
+    component: () => import('@/views/my/AttemptPassView.vue'),
+    props: (route) => ({ id: route.params.id, personal: true }),
+    meta: { public: true },
+  },
+  {
     path: '/take/:token',
     name: 'guest-attempt',
     component: () => import('@/views/my/AttemptPassView.vue'),
@@ -117,11 +124,11 @@ export function resolveAccess(to, auth) {
 
 router.afterEach((to) => {
   // Прохождение методики ставит заголовок вкладки само
-  if (!['attempt-pass', 'guest-attempt', 'admin-test-preview'].includes(to.name)) document.title = pageTitle(to.meta.title)
+  if (!['attempt-pass', 'guest-attempt', 'personal-attempt', 'admin-test-preview'].includes(to.name)) document.title = pageTitle(to.meta.title)
 })
 
 router.beforeEach(async (to) => {
-  if (to.name === 'guest-attempt') return true
+  if (to.name === 'guest-attempt' || to.name === 'personal-attempt') return true
   const auth = useAuthStore()
   await auth.load()
   return resolveAccess(to, auth)

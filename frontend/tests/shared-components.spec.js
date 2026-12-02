@@ -18,7 +18,11 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ query: {} }),
   useRouter: () => ({
     push,
-    resolve: ({ name, params }) => ({ href: name === 'guest-attempt' ? `/take/${params.token}` : '/my' }),
+    resolve: ({ name, params, hash }) => {
+      if (name === 'guest-attempt') return { href: `/take/${params.token}` }
+      if (name === 'personal-attempt') return { href: `/take/personal/${params.id}${hash}` }
+      return { href: '/my' }
+    },
   }),
 }))
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn(async () => 'data:image/png;base64,test') } }))
@@ -28,6 +32,10 @@ vi.mock('@/api/diagnostic', () => ({
   listClasses: vi.fn(async () => [{ id: 1, name: '5А', students_count: 2 }]),
   createAssignment: vi.fn(async () => ({ id: 7 })),
   getAssignment: vi.fn(),
+  deleteAssignment: vi.fn(),
+  deleteAttempt: vi.fn(),
+  issuePersonalAccess: vi.fn(),
+  revokePersonalAccess: vi.fn(),
   syncAssignment: vi.fn(),
   addStudents: vi.fn(),
   listParticipants: vi.fn(async () => [
@@ -145,6 +153,48 @@ describe('состав класса в выдаче', () => {
     expect(api.syncAssignment).toHaveBeenCalledWith('7')
     expect(wrapper.get('[role="status"]').text()).toBe('Добавлено учеников: 1')
     expect(wrapper.get('table').text()).toContain('Новый ученик')
+    wrapper.unmount()
+  })
+
+  it('показывает персональную ссылку и позволяет отозвать доступ', async () => {
+    const attempt = { id: 9, status: 'assigned', summary: {}, student: { person_id: 2, full_name: 'Новый ученик' } }
+    api.getAssignment.mockResolvedValueOnce({ ...assignment, attempts: [attempt] })
+    api.issuePersonalAccess.mockResolvedValueOnce({ code: 'code', expires_at: '2026-12-02T10:00:00Z' })
+    const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('button[title="Личный QR-код"]').trigger('click')
+    const dialog = openDialog()
+    await dialog.findAll('button').find((button) => button.text() === 'Выдать код').trigger('click')
+    await flushPromises()
+    expect(api.issuePersonalAccess).toHaveBeenCalledWith(9)
+    expect(dialog.get('a').attributes('href')).toBe(`${window.location.origin}/take/personal/9#code`)
+    await dialog.findAll('button').find((button) => button.text() === 'Отозвать доступ').trigger('click')
+    await flushPromises()
+    expect(api.revokePersonalAccess).toHaveBeenCalledWith(9)
+    expect(dialog.find('img').exists()).toBe(false)
+    expect(dialog.get('[role="status"]').text()).toBe('Личный доступ отозван.')
+    wrapper.unmount()
+  })
+
+  it('удаляет завершённую попытку и выдачу только после подтверждения', async () => {
+    const attempt = { id: 9, status: 'submitted', summary: {}, student: { person_id: 2, full_name: 'Участник' } }
+    api.getAssignment.mockResolvedValueOnce({ ...assignment, attempts: [attempt] }).mockResolvedValueOnce(assignment)
+    const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('button[title="Удалить попытку"]').trigger('click')
+    let dialog = openDialog()
+    expect(dialog.text()).toContain('Ответы и результат этой попытки будут удалены безвозвратно.')
+    expect(api.deleteAttempt).not.toHaveBeenCalled()
+    await dialog.findAll('button').find((button) => button.text() === 'Удалить попытку').trigger('click')
+    await flushPromises()
+    expect(api.deleteAttempt).toHaveBeenCalledWith(9)
+    await wrapper.findAll('button').find((button) => button.text() === 'Удалить выдачу').trigger('click')
+    dialog = openDialog()
+    expect(api.deleteAssignment).not.toHaveBeenCalled()
+    await dialog.findAll('button').find((button) => button.text() === 'Удалить выдачу').trigger('click')
+    await flushPromises()
+    expect(api.deleteAssignment).toHaveBeenCalledWith('7')
+    expect(push).toHaveBeenCalledWith({ name: 'assignments' })
     wrapper.unmount()
   })
 

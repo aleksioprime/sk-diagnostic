@@ -26,7 +26,7 @@ def _number_or_text(value: str):
 
 def student_data(attempt: Attempt) -> dict:
     person = attempt.person
-    birth_date = person.birth_date if person else attempt.guest_birth_date
+    birth_date = attempt.birth_date
     gender = person.gender if person else attempt.guest_gender
     name = ' '.join(part for part in (person.last_name, person.first_name) if part) if person else attempt.guest_name
     return {

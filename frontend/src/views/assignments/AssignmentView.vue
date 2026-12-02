@@ -2,11 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import {
-  addStudents, deleteAttempt, exportUrl, getAssignment, recalculateAssignment, syncAssignment, updateAssignment,
+  addStudents, deleteAssignment, deleteAttempt, exportUrl, getAssignment, recalculateAssignment, syncAssignment, updateAssignment,
 } from '@/api/diagnostic'
 import { errorMessage, UiBadge, UiBreadcrumbs, UiButton, UiConfirm, UiCopyField, UiDialog, UiTable } from 'sk-ui'
 import AccessQrDialog from '@/components/AccessQrDialog.vue'
 import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
+import PersonalQrDialog from '@/components/PersonalQrDialog.vue'
 import { STATUS_TITLES, STATUS_TONES, formatDateTime } from '@/utils/format'
 
 const props = defineProps({ id: { type: String, required: true } })
@@ -17,10 +18,13 @@ const notice = ref('')
 const busy = ref('')
 const router = useRouter()
 const removal = ref(null)
+const deleting = ref(false)
 const adding = ref(false)
 const selected = ref([])
 const addError = ref('')
 const qrOpen = ref(false)
+const personalQr = ref(null)
+const personalQrOpen = ref(false)
 const participantLabel = computed(() => assignment.value?.class_id ? 'Ученики' : 'Участники')
 const publicUrl = computed(() => {
   const token = assignment.value?.public_token
@@ -28,6 +32,9 @@ const publicUrl = computed(() => {
   return new URL(router.resolve({ name: 'guest-attempt', params: { token } }).href, window.location.origin).href
 })
 const accessUrl = computed(() => publicUrl.value || new URL(router.resolve({ name: 'my' }).href, window.location.origin).href)
+const assignmentOpen = computed(() => assignment.value?.is_active && (
+  !assignment.value.closes_at || Date.parse(assignment.value.closes_at) > Date.now()
+))
 
 // Колонки сводки: первые показатели результата (уровень, ВК и т. п.)
 const summaryLabels = computed(() => {
@@ -103,9 +110,29 @@ async function remove() {
       await deleteAttempt(attempt.id)
       return getAssignment(props.id)
     },
-    'Участник убран из выдачи',
+    'Попытка удалена из выдачи',
   )
   removal.value = null
+}
+
+async function removeAssignment() {
+  if (busy.value) return
+  busy.value = 'delete'
+  error.value = ''
+  try {
+    await deleteAssignment(props.id)
+    await router.push({ name: 'assignments' })
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    deleting.value = false
+    busy.value = ''
+  }
+}
+
+function showPersonalQr(attempt) {
+  personalQr.value = attempt
+  personalQrOpen.value = true
 }
 
 </script>
@@ -138,10 +165,16 @@ async function remove() {
           <a :href="exportUrl(props.id)" class="inline-flex h-10 items-center rounded-control bg-brand-600 px-4 font-medium text-white hover:bg-brand-700">Скачать Excel</a>
           <UiButton :disabled="!!busy" :loading="busy === 'recalc'" @click="recalc">Пересчитать</UiButton>
           <UiButton variant="ghost" :disabled="!!busy" :loading="busy === 'toggle'" @click="toggle">{{ assignment.is_active ? 'Закрыть' : 'Открыть снова' }}</UiButton>
+          <UiButton variant="danger-outline" :disabled="!!busy" @click="deleting = true">Удалить выдачу</UiButton>
         </div>
       </div>
 
       <AccessQrDialog v-if="qrOpen" v-model:open="qrOpen" :url="accessUrl" />
+      <PersonalQrDialog
+        v-if="personalQrOpen" v-model:open="personalQrOpen" :attempt="personalQr"
+        :can-issue="!!assignmentOpen && personalQr.status !== 'submitted'"
+        @access-changed="personalQr.has_personal_access = $event"
+      />
 
       <div class="mt-6 flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-semibold">{{ participantLabel }}</h2>
@@ -185,34 +218,47 @@ async function remove() {
           {{ attempt.summary[label] }}
         </template>
         <template #cell-actions="{ row: attempt }">
-          <UiButton
-            v-if="attempt.status === 'assigned'"
-            size="sm"
-            variant="danger-outline"
-            class="w-8 px-0!"
-            :aria-label="`Убрать из выдачи: ${attempt.student.full_name}`"
-            title="Убрать из выдачи"
-            :disabled="!!busy"
-            @click="removal = attempt"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="size-4" aria-hidden="true">
-              <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
-            </svg>
-          </UiButton>
+          <div class="flex w-max gap-2">
+            <UiButton
+              v-if="attempt.student.person_id && (attempt.has_personal_access || (assignmentOpen && attempt.status !== 'submitted'))"
+              size="sm" class="w-8 px-0!" :disabled="!!busy"
+              :aria-label="`Личный QR-код: ${attempt.student.full_name}`" title="Личный QR-код" @click="showPersonalQr(attempt)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-4" aria-hidden="true">
+                <path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h3v3h-3zm4 4h3v3h-3zm0-4h3m-7 7h2" />
+              </svg>
+            </UiButton>
+            <UiButton
+              size="sm" variant="danger-outline" class="w-8 px-0!" :disabled="!!busy"
+              :aria-label="`Удалить попытку: ${attempt.student.full_name}`" title="Удалить попытку" @click="removal = attempt"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="size-4" aria-hidden="true">
+                <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" />
+              </svg>
+            </UiButton>
+          </div>
         </template>
       </UiTable>
       <p v-else class="mt-3 rounded-card border border-line bg-surface px-4 py-8 text-center text-ink-muted">В выдаче пока нет участников.</p>
 
       <UiConfirm
         :open="!!removal"
-        title="Убрать участника из выдачи?"
-        confirm-label="Убрать"
+        title="Удалить попытку из выдачи?"
+        confirm-label="Удалить попытку"
         variant="danger"
         :loading="busy === 'remove'"
         @update:open="removal = null"
         @confirm="remove"
       >
-        {{ removal?.student.full_name }}
+        <p>{{ removal?.student.full_name }}</p>
+        <p v-if="removal?.status !== 'assigned'" class="mt-1">Ответы и результат этой попытки будут удалены безвозвратно.</p>
+      </UiConfirm>
+      <UiConfirm
+        v-model:open="deleting" title="Удалить выдачу?" confirm-label="Удалить выдачу" variant="danger"
+        :loading="busy === 'delete'" @confirm="removeAssignment"
+      >
+        <p>«{{ assignment.title }}»</p>
+        <p class="mt-1">Все попытки, ответы и результаты этой выдачи будут удалены безвозвратно.</p>
       </UiConfirm>
     </template>
   </div>
