@@ -8,7 +8,7 @@ import { RouterLink } from 'vue-router'
 import {
   guestAttempt, myAttempt, saveAnswer, saveGuestAnswer, startAttempt, startGuestAttempt, submitAttempt, submitGuestAttempt,
 } from '@/api/diagnostic'
-import { BrandMark, errorMessage, SchoolFooter, SkeletonPage, UiButton, UiCard, UiInput, UiBreadcrumbs } from 'sk-ui'
+import { BrandMark, errorMessage, SchoolFooter, SkeletonPage, UiButton, UiCard, UiInput, UiBreadcrumbs, UiSelect } from 'sk-ui'
 import QuestionStep from '@/components/questions/QuestionStep.vue'
 import { pageTitle } from '@/brand'
 import { emptyAnswer, isAnswered } from '@/utils/answers'
@@ -69,6 +69,10 @@ async function begin() {
   error.value = ''
   if (attempt.value.needs_birth_date && !birthDate.value) {
     error.value = 'Укажите дату рождения'
+    return
+  }
+  if (askGender.value && !gender.value) {
+    error.value = 'Укажите пол'
     return
   }
   busy.value = true
@@ -175,14 +179,17 @@ async function finish() {
               v-if="attempt.needs_birth_date" v-model="birthDate" class="max-w-xs" label="Дата рождения"
               type="date" required hint="Нужна, чтобы сравнить ответы с нормами для вашего возраста."
             />
-            <label v-if="askGender" class="grid max-w-xs gap-1.5 text-sm font-medium">
-              <span id="guest-gender-label">Пол</span>
-              <select v-model="gender" aria-labelledby="guest-gender-label" required class="h-10 rounded-control border border-line bg-surface px-3">
+            <div v-if="askGender" class="grid max-w-xs gap-1.5 text-sm">
+              <span id="guest-gender-label" class="font-medium">Пол</span>
+              <UiSelect
+                v-model="gender" :invalid="error === 'Укажите пол'" :disabled="busy"
+                aria-labelledby="guest-gender-label" aria-required="true" class="w-full" @update:model-value="error = ''"
+              >
                 <option value="" disabled>Выберите</option>
                 <option value="female">Женский</option>
                 <option value="male">Мужской</option>
-              </select>
-            </label>
+              </UiSelect>
+            </div>
             <p v-if="error" role="alert" class="rounded-control bg-red-100 px-3 py-2 text-sm text-red-800">{{ error }}</p>
             <UiButton type="submit" class="justify-self-start" variant="primary" :loading="busy">
               {{ attempt.status === 'in_progress' ? 'Продолжить' : 'Начать' }}

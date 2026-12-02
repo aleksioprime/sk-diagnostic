@@ -37,6 +37,13 @@ async function openForm() {
 
 const openDialog = () => new DOMWrapper(document.querySelector('dialog[open]'))
 
+async function chooseOption(trigger, label) {
+  await trigger.trigger('click')
+  const menu = document.getElementById(trigger.attributes('aria-controls'))
+  const option = [...menu.querySelectorAll('[role="option"]')].find((item) => item.textContent.trim() === label)
+  await new DOMWrapper(option).trigger('click')
+}
+
 async function chooseParticipant(dialog) {
   await dialog.get('input[type="search"]').setValue('Иванова Анна')
   const match = () => dialog.findAll('label').find((label) => label.text().includes('Иванова Анна'))
@@ -52,13 +59,14 @@ describe('выдача методики', () => {
     await dialog.get('form').trigger('submit')
     expect(api.createAssignment).not.toHaveBeenCalled()
     expect(dialog.get('[role="alert"]').text()).toBe('Выберите методику')
+    expect(dialog.get('[aria-labelledby="assignment-method-label"]').attributes('aria-invalid')).toBe('true')
     wrapper.unmount()
   })
 
   it('отправляет выбранные методику и класс', async () => {
     api.listTests.mockResolvedValueOnce([{ id: 3, title: 'Мотивация' }])
     const { wrapper, dialog } = await openForm()
-    await dialog.findAll('select')[1].setValue('1')
+    await chooseOption(dialog.get('[aria-labelledby="assignment-class-label"]'), '5А (2 уч.)')
     await dialog.get('form').trigger('submit')
     await flushPromises()
     expect(api.createAssignment).toHaveBeenCalledWith({ test_id: 3, class_id: 1, title: '' })
@@ -82,7 +90,7 @@ describe('выдача методики', () => {
     api.listTests.mockResolvedValueOnce([{ id: 3, title: 'Мотивация' }])
     const { wrapper, dialog } = await openForm()
     await dialog.get('[value="guest"]').setValue(true)
-    await dialog.findAll('select')[1].setValue('optional')
+    await chooseOption(dialog.get('[aria-labelledby="assignment-name-policy-label"]'), 'По желанию')
     await dialog.get('form').trigger('submit')
     await flushPromises()
     expect(api.createAssignment).toHaveBeenCalledWith({ test_id: 3, guest_name_policy: 'optional', title: '' })
@@ -155,15 +163,21 @@ describe('список участников', () => {
     await flushPromises()
     const list = wrapper.get('[aria-label="Список участников"]')
     expect(list.findAll('input')).toHaveLength(30)
+    Object.defineProperties(list.element, {
+      clientHeight: { value: 240 },
+      scrollHeight: { get: () => list.findAll('input').length * 40 },
+    })
     await list.findAll('input')[0].setValue(true)
+    list.element.scrollTop = 1000
     await list.trigger('scroll')
     await flushPromises()
     expect(api.listParticipants).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 30 }), expect.any(AbortSignal))
     expect(list.findAll('input')).toHaveLength(60)
 
+    list.element.scrollTop = 2200
     await list.trigger('scroll')
     const oldSignal = api.listParticipants.mock.lastCall[1]
-    await wrapper.get('select').setValue('1')
+    await chooseOption(wrapper.get('[role="combobox"]'), '5А')
     await flushPromises()
     expect(oldSignal.aborted).toBe(true)
     expect(api.listParticipants).toHaveBeenLastCalledWith(expect.objectContaining({ class_id: 1, offset: 0 }), expect.any(AbortSignal))

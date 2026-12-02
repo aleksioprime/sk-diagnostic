@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { createAssignment, listAssignments, listClasses, listTests } from '@/api/diagnostic'
-import { errorMessage, SkeletonTable, UiBadge, UiButton, UiDialog, UiInput, useUrlQuery } from 'sk-ui'
+import { errorMessage, SkeletonTable, UiBadge, UiButton, UiDialog, UiInput, UiSelect, useUrlQuery } from 'sk-ui'
 import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
 import { formatDate } from '@/utils/format'
 
@@ -17,7 +17,6 @@ const form = ref({})
 const selected = ref([])
 const formError = ref('')
 const saving = ref(false)
-const selectClass = 'h-10 w-full min-w-0 rounded-control border border-line bg-surface px-3 text-sm'
 const modes = [
   { value: 'class', label: 'Весь класс' },
   { value: 'people', label: 'Выбранные люди' },
@@ -82,13 +81,17 @@ async function create() {
     <UiDialog v-model:open="formOpen" title="Создать выдачу" :busy="saving">
       <form class="grid gap-4" @submit.prevent="create">
         <fieldset :disabled="saving" class="grid min-w-0 gap-4">
-          <label class="grid min-w-0 gap-1.5 text-sm font-medium">
-            <span id="assignment-method-label">Методика</span>
-            <select v-model="form.test_id" :class="selectClass" aria-labelledby="assignment-method-label" required autofocus>
+          <div class="grid min-w-0 gap-1.5 text-sm">
+            <span id="assignment-method-label" class="font-medium">Методика</span>
+            <UiSelect
+              v-model="form.test_id" :disabled="saving" :invalid="formError === 'Выберите методику'"
+              aria-labelledby="assignment-method-label" aria-required="true" class="w-full" autofocus
+              @update:model-value="formError = ''"
+            >
               <option :value="null" disabled>Выберите методику</option>
               <option v-for="item in tests" :key="item.id" :value="item.id">{{ item.title }}</option>
-            </select>
-          </label>
+            </UiSelect>
+          </div>
           <UiInput v-model="form.title" label="Название (необязательно)" maxlength="500" />
           <fieldset class="grid gap-2 text-sm">
             <legend class="pb-2 font-medium">Кому выдать</legend>
@@ -97,22 +100,26 @@ async function create() {
               {{ mode.label }}
             </label>
           </fieldset>
-          <label v-if="form.mode === 'class'" class="grid gap-1.5 text-sm font-medium">
-            <span id="assignment-class-label">Класс</span>
-            <select v-model="form.class_id" :class="selectClass" aria-labelledby="assignment-class-label" required>
+          <div v-if="form.mode === 'class'" class="grid min-w-0 gap-1.5 text-sm">
+            <span id="assignment-class-label" class="font-medium">Класс</span>
+            <UiSelect
+              v-model="form.class_id" :disabled="saving" :invalid="formError === 'Выберите класс'"
+              aria-labelledby="assignment-class-label" aria-required="true" class="w-full"
+              @update:model-value="formError = ''"
+            >
               <option :value="null" disabled>Выберите класс</option>
               <option v-for="item in classes" :key="item.id" :value="item.id">{{ item.name }} ({{ item.students_count }} уч.)</option>
-            </select>
-          </label>
+            </UiSelect>
+          </div>
           <AssignmentParticipantPicker v-else-if="form.mode === 'people'" v-model="selected" :disabled="saving" />
-          <label v-else class="grid gap-1.5 text-sm font-medium">
-            <span id="assignment-name-policy-label">ФИО при прохождении</span>
-            <select v-model="form.guest_name_policy" :class="selectClass" aria-labelledby="assignment-name-policy-label">
+          <div v-else class="grid min-w-0 gap-1.5 text-sm">
+            <span id="assignment-name-policy-label" class="font-medium">ФИО при прохождении</span>
+            <UiSelect v-model="form.guest_name_policy" :disabled="saving" aria-labelledby="assignment-name-policy-label" class="w-full">
               <option value="hidden">Не запрашивать</option>
               <option value="optional">По желанию</option>
               <option value="required">Обязательно</option>
-            </select>
-          </label>
+            </UiSelect>
+          </div>
         </fieldset>
         <p v-if="test?.needs_birth_date" class="text-sm text-ink-muted">Для этой методики нужна дата рождения участника.</p>
         <p v-if="formError" role="alert" class="text-sm text-red-700">{{ formError }}</p>
