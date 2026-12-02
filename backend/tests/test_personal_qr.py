@@ -1,0 +1,104 @@
+import asyncio
+from datetime import timedelta
+
+from sk_common.security import now_utc
+from sqlalchemy import select
+
+from app.modules.attempts.models import Answer, Attempt, RankingItem, Result
+from tests.conftest import other_client
+from tests.helpers import login_psychologist, ranking_test, school_class
+
+
+async def test_personal_qr_is_one_time_and_cleans_up_with_attempt(db, client):
+    await login_psychologist(db, client)
+    method = await ranking_test(db)
+    method.needs_birth_date = True
+    method.scoring_script = 'return { age: data.student.age, count: data.answers.length }'
+    _, people = await school_class(db, students=2)
+    payload = {'test_id': method.id, 'person_ids': [p.id for p in people]}
+    assignment = await client.post('/api/v1/assignments', json=payload)
+    assert assignment.status_code == 201
+    created = assignment.json()
+    assignment_path = f'/api/v1/assignments/{created["id"]}'
+    first, other = (item['id'] for item in created['attempts'])
+    staff_path = f'/api/v1/attempts/{first}'
+    access_path = staff_path + '/personal-access'
+    personal = f'/api/v1/personal-attempts/{first}'
+
+    async with other_client(client) as pupil, other_client(client) as second_browser:
+        assert (await pupil.post(access_path)).status_code == 401
+        assert (await pupil.delete(staff_path)).status_code == 401
+        assert (await pupil.delete(assignment_path)).status_code == 401
+        issued = await client.post(access_path)
+        assert issued.status_code == 200 and issued.headers['cache-control'] == 'no-store'
+        code = {'code': issued.json()['code']}
+        assert (await pupil.get(personal)).status_code == 404
+        assert (await pupil.post(f'/api/v1/personal-attempts/{other}/redeem', json=code)).status_code == 404
+        responses = await asyncio.gather(
+            pupil.post(personal + '/redeem', json=code), second_browser.post(personal + '/redeem', json=code)
+        )
+        assert sorted(response.status_code for response in responses) == [200, 404]
+        winner = pupil if responses[0].is_success else second_browser
+        assert 'HttpOnly' in next(response for response in responses if response.is_success).headers['set-cookie']
+        assert (await winner.get('/api/v1/auth/me')).status_code == 401
+        assert (await winner.get('/api/v1/my/attempts')).status_code == 401
+        assert (await winner.get(f'/api/v1/personal-attempts/{other}')).status_code == 404
+
+        started = await winner.post(personal + '/start', json={'birth_date': '2013-04-15'})
+        assert started.status_code == 200
+        assert all(person.birth_date is None for person in people)
+        await db.refresh(people[0])
+        assert people[0].birth_date is None
+        question = started.json()['questions'][0]
+        answer = {'ranking': [item['id'] for item in question['options']]}
+        assert (await winner.put(f'{personal}/answers/{question["id"]}', json=answer)).status_code == 200
+        assert (await winner.get(personal)).json()['answers'][0]['ranking_ids'] == answer['ranking']
+        assert (await winner.post(personal + '/submit')).status_code == 204
+        assert (await winner.get(personal)).json()['status'] == 'submitted'
+        assert (await winner.post(personal + '/submit')).status_code == 409
+        assert (await client.post(access_path)).status_code == 409
+        detail = (await client.get(staff_path)).json()
+        assert detail['result_status'] == 'calculated' and detail['result']['count'] == 1
+        assert (await client.delete(staff_path)).status_code == 204
+        assert (await winner.get(personal)).status_code == 404
+
+    assert not await db.scalar(select(Answer.id).where(Answer.attempt_id == first))
+    assert not await db.scalar(select(Result.id).where(Result.attempt_id == first))
+    assert not await db.scalar(select(RankingItem.id))
+    readded = await client.post(assignment_path + '/students', json={'person_ids': [people[0].id]})
+    new_attempt = readded.json()['attempts'][0]['id']
+    assert new_attempt != first and new_attempt != other
+    assert (await client.delete(assignment_path)).status_code == 204
+    assert (await client.get(assignment_path)).status_code == 404
+    assert (await client.get(f'/api/v1/attempts/{new_attempt}')).status_code == 404
+    assert (await client.get(f'/api/v1/attempts/{other}')).status_code == 404
+    assert (await client.delete(assignment_path)).status_code == 404
+
+
+async def test_personal_qr_reissue_revoke_and_expiry(db, client):
+    await login_psychologist(db, client)
+    method = await ranking_test(db)
+    _, people = await school_class(db, students=1)
+    response = await client.post('/api/v1/assignments', json={'test_id': method.id, 'person_ids': [people[0].id]})
+    created = response.json()
+    aid = created['attempts'][0]['id']
+    access = f'/api/v1/attempts/{aid}/personal-access'
+    path = f'/api/v1/personal-attempts/{aid}'
+    code = (await client.post(access)).json()['code']
+    async with other_client(client) as pupil:
+        assert (await pupil.post(path + '/redeem', json={'code': code})).status_code == 200
+        assert (await pupil.get(path)).status_code == 200
+        replacement = (await client.post(access)).json()['code']
+        assert replacement != code
+        assert (await pupil.post(path + '/redeem', json={'code': code})).status_code == 404
+        assert (await pupil.get(path)).status_code == 404
+        assert (await pupil.post(path + '/redeem', json={'code': replacement})).status_code == 200
+        assert (await client.delete(access)).status_code == 204
+        assert (await pupil.get(path)).status_code == 404
+        expiry_code = (await client.post(access)).json()['code']
+        attempt = await db.get(Attempt, aid)
+        attempt.personal_access_until = now_utc() - timedelta(seconds=1)
+        await db.commit()
+        assert (await pupil.post(path + '/redeem', json={'code': expiry_code})).status_code == 404
+        await client.patch(f'/api/v1/assignments/{created["id"]}', json={'is_active': False})
+        assert (await client.post(access)).status_code == 409

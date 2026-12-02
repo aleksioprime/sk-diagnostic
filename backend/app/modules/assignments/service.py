@@ -18,7 +18,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.assignments.schemas import AssignmentIn
-from app.modules.attempts.models import STATUS_ASSIGNED, Assignment, Attempt
+from app.modules.attempts.models import Assignment, Attempt
 from app.modules.attempts.service import has_scoring
 from app.modules.tests.models import Test
 
@@ -125,13 +125,6 @@ async def sync_class(
         await apply_directory(db, {'users': students}, full=False)
 
     return await add_students(db, assignment, await class_student_ids(db, study_class.id, roster))
-
-
-async def remove_attempt(db: AsyncSession, attempt: Attempt) -> None:
-    if attempt.status != STATUS_ASSIGNED:
-        raise HTTPException(status.HTTP_409_CONFLICT, 'Ученик уже начал диагностику — удалить нельзя')
-    await db.delete(attempt)
-    await db.flush()
 
 
 async def status_counts(db: AsyncSession, assignment_ids: list[int]) -> dict[int, Counter]:

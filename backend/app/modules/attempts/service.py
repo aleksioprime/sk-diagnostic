@@ -53,8 +53,15 @@ async def my_attempts(db: AsyncSession, user: User) -> list[Attempt]:
     return list(rows.unique())
 
 
-async def my_attempt(db: AsyncSession, user: User, attempt_id: int) -> Attempt:
-    attempt = await db.get(Attempt, attempt_id)
+async def find_attempt(db: AsyncSession, attempt_id: int, *, lock: bool = False) -> Attempt | None:
+    if not lock:
+        return await db.get(Attempt, attempt_id)
+    query = select(Attempt).where(Attempt.id == attempt_id).with_for_update(of=Attempt)
+    return await db.scalar(query.execution_options(populate_existing=True))
+
+
+async def my_attempt(db: AsyncSession, user: User, attempt_id: int, *, lock: bool = False) -> Attempt:
+    attempt = await find_attempt(db, attempt_id, lock=lock)
     if attempt is None or user.person_id is None or attempt.person_id != user.person_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, 'Диагностика не найдена')
     return attempt
@@ -71,7 +78,7 @@ def _check_open(attempt: Attempt) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, 'Ответы уже отправлены')
 
 
-async def start(db: AsyncSession, attempt: Attempt, birth_date: date | None) -> None:
+async def start(db: AsyncSession, attempt: Attempt, birth_date: date | None, *, personal: bool = False) -> None:
     _check_open(attempt)
     test = attempt.assignment.test
     if needs_birth_date(test) and attempt.birth_date is None:
@@ -79,7 +86,9 @@ async def start(db: AsyncSession, attempt: Attempt, birth_date: date | None) -> 
             raise _bad('Укажите дату рождения: она нужна для расчёта результата')
         if not date(1990, 1, 1) <= birth_date <= date.today():
             raise _bad('Проверьте дату рождения')
-        if attempt.person:
+        if personal:
+            attempt.personal_birth_date = birth_date
+        elif attempt.person:
             attempt.person.birth_date = birth_date
         else:
             attempt.guest_birth_date = birth_date
@@ -96,9 +105,6 @@ async def save_answer(db: AsyncSession, attempt: Attempt, question_id: int, data
     question = await db.get(Question, question_id)
     if question is None or question.test_id != attempt.assignment.test_id or not question.is_active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, 'Вопрос не найден')
-    # Сохранения одной попытки идут по очереди: быстрые клики по цветам иначе создают дубли ответа
-    await db.execute(select(Attempt.id).where(Attempt.id == attempt.id).with_for_update())
-
     answer = await db.scalar(select(Answer).where(Answer.attempt_id == attempt.id, Answer.question_id == question.id))
     if answer is None:
         answer = Answer(attempt_id=attempt.id, question_id=question.id)

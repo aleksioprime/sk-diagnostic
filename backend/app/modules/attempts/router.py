@@ -67,7 +67,7 @@ async def my_attempt(attempt_id: int, db: Db, user: CurrentUser) -> MyAttemptOut
 
 @router.post('/{attempt_id}/start', response_model=MyAttemptOut, summary='Начать или продолжить')
 async def start(attempt_id: int, payload: StartIn, db: Db, user: CurrentUser) -> MyAttemptOut:
-    attempt = await service.my_attempt(db, user, attempt_id)
+    attempt = await service.my_attempt(db, user, attempt_id, lock=True)
     await service.start(db, attempt, payload.birth_date)
     await db.commit()
     await db.refresh(attempt, ['answers'])
@@ -76,7 +76,7 @@ async def start(attempt_id: int, payload: StartIn, db: Db, user: CurrentUser) ->
 
 @router.put('/{attempt_id}/answers/{question_id}', response_model=AnswerOut, summary='Сохранить ответ')
 async def save_answer(attempt_id: int, question_id: int, payload: AnswerIn, db: Db, user: CurrentUser) -> AnswerOut:
-    attempt = await service.my_attempt(db, user, attempt_id)
+    attempt = await service.my_attempt(db, user, attempt_id, lock=True)
     answer = await service.save_answer(db, attempt, question_id, payload)
     await db.commit()
     await db.refresh(answer, ['ranking'])
@@ -85,7 +85,7 @@ async def save_answer(attempt_id: int, question_id: int, payload: AnswerIn, db: 
 
 @router.post('/{attempt_id}/submit', status_code=204, summary='Завершить и отправить')
 async def submit(attempt_id: int, db: Db, user: CurrentUser) -> Response:
-    attempt = await service.my_attempt(db, user, attempt_id)
+    attempt = await service.my_attempt(db, user, attempt_id, lock=True)
     await service.submit(db, attempt)
     await db.commit()
     return Response(status_code=204)

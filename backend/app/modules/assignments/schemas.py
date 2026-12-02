@@ -106,6 +106,7 @@ class AttemptRow(BaseModel):
     id: int
     status: str
     student: StudentOut
+    has_personal_access: bool = False
     started_at: datetime | None
     submitted_at: datetime | None
     duration: int | None

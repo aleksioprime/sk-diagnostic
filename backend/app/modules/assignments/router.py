@@ -9,9 +9,9 @@ from sk_common.audit import record
 from sk_common.deps import AdminUser, Db
 from sk_common.people.models import PERSON_SOURCE_SKOLSTREAM, AcademicYear, Person, StudyClass, User
 from sk_common.people.service import ensure_user, normalize_email
-from sk_common.security import hash_password
+from sk_common.security import hash_password, now_utc
 from sk_common.skolstream import SkolstreamClient, get_skolstream_client
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 
 from app.modules.assignments import service
 from app.modules.assignments.schemas import (
@@ -272,7 +272,7 @@ def _row(attempt: Attempt) -> AttemptRow:
     return AttemptRow(
         id=attempt.id,
         status=attempt.status,
-        student=_student(attempt.person)
+        student=_student(attempt.person).model_copy(update={'birth_date': attempt.birth_date})
         if attempt.person
         else StudentOut(
             person_id=None,
@@ -282,6 +282,7 @@ def _row(attempt: Attempt) -> AttemptRow:
             gender=attempt.guest_gender,
         ),
         started_at=attempt.started_at,
+        has_personal_access=bool(attempt.personal_access_until and attempt.personal_access_until > now_utc()),
         submitted_at=attempt.submitted_at,
         duration=attempt.duration,
         result_status=result.status if result else None,
@@ -344,6 +345,16 @@ async def update_assignment(
     )
     await db.commit()
     return await _detail(db, assignment)
+
+
+@router.delete('/assignments/{assignment_id}', status_code=204, summary='Удалить выдачу и результаты')
+async def delete_assignment(assignment_id: int, db: Db, user: PsychologistUser) -> Response:
+    removed = await db.scalar(delete(Assignment).where(Assignment.id == assignment_id).returning(Assignment.id))
+    if removed is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Выдача не найдена')
+    record(db, 'assignment.delete', 'assignment', assignment_id, user.id)
+    await db.commit()
+    return Response(status_code=204)
 
 
 @router.post(
@@ -466,11 +477,15 @@ async def recalculate_attempt(attempt_id: int, db: Db, user: PsychologistUser) -
     return await get_attempt(attempt_id, db, user)
 
 
-@router.delete('/attempts/{attempt_id}', status_code=204, summary='Убрать ученика из выдачи (не начатую попытку)')
+@router.delete('/attempts/{attempt_id}', status_code=204, summary='Удалить попытку из выдачи')
 async def delete_attempt(attempt_id: int, db: Db, user: PsychologistUser) -> Response:
-    attempt = await _attempt(db, attempt_id)
-    await service.remove_attempt(db, attempt)
-    record(db, 'attempt.delete', 'attempt', attempt_id, user.id)
+    removed = await db.execute(
+        delete(Attempt).where(Attempt.id == attempt_id).returning(Attempt.assignment_id, Attempt.status)
+    )
+    row = removed.one_or_none()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Попытка не найдена')
+    record(db, 'attempt.delete', 'attempt', attempt_id, user.id, assignment_id=row.assignment_id, status=row.status)
     await db.commit()
     return Response(status_code=204)
 

@@ -15,6 +15,12 @@ export const guestAttempt = (token) => get(`/v1/public/assignments/${token}`)
 export const startGuestAttempt = (token, body) => post(`/v1/public/assignments/${token}/start`, body)
 export const saveGuestAnswer = (token, questionId, answer) => put(`/v1/public/assignments/${token}/answers/${questionId}`, answer)
 export const submitGuestAttempt = (token) => http.post(`/v1/public/assignments/${token}/submit`)
+const personalPath = (id) => `/v1/personal-attempts/${id}`
+export const personalAttempt = (id) => get(personalPath(id))
+export const redeemPersonalAttempt = (id, code) => post(`${personalPath(id)}/redeem`, { code })
+export const startPersonalAttempt = (id, birthDate) => post(`${personalPath(id)}/start`, { birth_date: birthDate })
+export const savePersonalAnswer = (id, questionId, answer) => put(`${personalPath(id)}/answers/${questionId}`, answer)
+export const submitPersonalAttempt = (id) => http.post(`${personalPath(id)}/submit`)
 
 // Психологическая служба
 export const listTests = () => get('/v1/tests')
@@ -25,6 +31,7 @@ export const listAssignments = () => get('/v1/assignments')
 export const createAssignment = (body) => post('/v1/assignments', body)
 export const getAssignment = (id) => get(`/v1/assignments/${id}`)
 export const updateAssignment = (id, body) => patch(`/v1/assignments/${id}`, body)
+export const deleteAssignment = (id) => http.delete(`/v1/assignments/${id}`)
 export const syncAssignment = (id) => post(`/v1/assignments/${id}/sync`)
 export const addStudents = (id, personIds) => post(`/v1/assignments/${id}/students`, { person_ids: personIds })
 export const recalculateAssignment = (id) => post(`/v1/assignments/${id}/recalculate`)
@@ -32,6 +39,8 @@ export const exportUrl = (id) => `/api/v1/assignments/${id}/export.xlsx`
 export const getAttempt = (id) => get(`/v1/attempts/${id}`)
 export const recalculateAttempt = (id) => post(`/v1/attempts/${id}/recalculate`)
 export const deleteAttempt = (id) => http.delete(`/v1/attempts/${id}`)
+export const issuePersonalAccess = (id) => post(`/v1/attempts/${id}/personal-access`)
+export const revokePersonalAccess = (id) => http.delete(`/v1/attempts/${id}/personal-access`)
 
 // Администратор
 export const listPsychologists = () => get('/v1/psychologists')

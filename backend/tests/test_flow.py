@@ -173,7 +173,7 @@ async def test_new_students_and_removal(db, client):
         await login_student(db, pupil, students[0])
         attempt_id = (await pupil.get('/api/v1/my/attempts')).json()[0]['id']
         await pupil.post(f'/api/v1/my/attempts/{attempt_id}/start', json={'birth_date': '2013-01-01'})
-    assert (await client.delete(f'/api/v1/attempts/{attempt_id}')).status_code == 409
+    assert (await client.delete(f'/api/v1/attempts/{attempt_id}')).status_code == 204
 
     closed = (await client.patch(f'/api/v1/assignments/{assignment["id"]}', json={'is_active': False})).json()
     assert closed['is_active'] is False

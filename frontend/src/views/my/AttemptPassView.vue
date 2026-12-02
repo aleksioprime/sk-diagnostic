@@ -4,9 +4,10 @@
  * Можно закрыть страницу и продолжить позже — с того вопроса, где остановились.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
-  guestAttempt, myAttempt, saveAnswer, saveGuestAnswer, startAttempt, startGuestAttempt, submitAttempt, submitGuestAttempt,
+  guestAttempt, myAttempt, personalAttempt, redeemPersonalAttempt, saveAnswer, saveGuestAnswer, savePersonalAnswer,
+  startAttempt, startGuestAttempt, startPersonalAttempt, submitAttempt, submitGuestAttempt, submitPersonalAttempt,
 } from '@/api/diagnostic'
 import { BrandMark, errorMessage, SchoolFooter, SkeletonPage, UiButton, UiCard, UiInput, UiBreadcrumbs, UiSelect } from 'sk-ui'
 import QuestionStep from '@/components/questions/QuestionStep.vue'
@@ -16,10 +17,15 @@ import { emptyAnswer, isAnswered } from '@/utils/answers'
 const props = defineProps({
   id: { type: String, default: '' },
   token: { type: String, default: '' },
+  personal: { type: Boolean, default: false },
 })
 
+const route = useRoute()
+const router = useRouter()
+const accessCode = computed(() => props.personal ? route.hash.slice(1) : '')
+const hasOwnAccount = computed(() => !props.token && !props.personal)
 const attempt = ref(null)
-const stage = ref('loading') // loading | intro | questions | done | error
+const stage = ref('loading') // loading | unlock | intro | questions | done | error
 const error = ref('')
 const answers = ref({})
 const index = ref(0)
@@ -46,23 +52,47 @@ function apply(data) {
   for (const saved of data.answers) answers.value[saved.question_id] = { ...emptyAnswer(), ...saved, ranking: saved.ranking_ids }
 }
 
+function showAttempt(data) {
+  apply(data)
+  document.title = pageTitle(data.test.title)
+  if (data.status === 'submitted') stage.value = 'done'
+  else if (!data.is_open) {
+    error.value = 'Диагностика закрыта.'
+    stage.value = 'error'
+  } else stage.value = 'intro'
+}
+
 onMounted(async () => {
   try {
-    const data = props.token ? await guestAttempt(props.token) : await myAttempt(props.id)
-    apply(data)
-    document.title = pageTitle(data.test.title)
-    if (data.status === 'submitted') stage.value = 'done'
-    else if (!data.is_open) {
-      error.value = 'Диагностика закрыта.'
-      stage.value = 'error'
-    } else stage.value = 'intro'
+    if (props.personal) showAttempt(await personalAttempt(props.id))
+    else showAttempt(props.token ? await guestAttempt(props.token) : await myAttempt(props.id))
   } catch (e) {
+    if (accessCode.value && e?.response?.status === 404) {
+      document.title = pageTitle('Личный QR-код')
+      stage.value = 'unlock'
+      return
+    }
     error.value = errorMessage(e, 'Диагностика не найдена')
     stage.value = 'error'
   }
 })
 
 onBeforeUnmount(() => clearTimeout(textTimer))
+
+async function unlock() {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    showAttempt(await redeemPersonalAttempt(props.id, accessCode.value))
+    await router.replace({ name: 'personal-attempt', params: { id: props.id } })
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    busy.value = false
+  }
+  if (stage.value === 'intro' && !attempt.value.needs_birth_date) await begin()
+}
 
 async function begin() {
   if (busy.value) return
@@ -78,9 +108,10 @@ async function begin() {
   busy.value = true
   try {
     const date = birthDate.value || null
-    const data = props.token
-      ? await startGuestAttempt(props.token, { full_name: fullName.value, birth_date: date, gender: gender.value || null })
-      : await startAttempt(props.id, date)
+    let data
+    if (props.personal) data = await startPersonalAttempt(props.id, date)
+    else if (props.token) data = await startGuestAttempt(props.token, { full_name: fullName.value, birth_date: date, gender: gender.value || null })
+    else data = await startAttempt(props.id, date)
     apply(data)
     const firstOpen = questions.value.findIndex((q) => !answered(q))
     index.value = firstOpen === -1 ? Math.max(0, questions.value.length - 1) : firstOpen
@@ -96,7 +127,8 @@ function persist(q) {
   saveState.value = 'saving'
   queue = queue.then(async () => {
     try {
-      if (props.token) await saveGuestAnswer(props.token, q.id, answers.value[q.id])
+      if (props.personal) await savePersonalAnswer(props.id, q.id, answers.value[q.id])
+      else if (props.token) await saveGuestAnswer(props.token, q.id, answers.value[q.id])
       else await saveAnswer(props.id, q.id, answers.value[q.id])
       saveState.value = 'saved'
       return true
@@ -129,7 +161,8 @@ async function next() {
 async function finish() {
   busy.value = true
   try {
-    if (props.token) await submitGuestAttempt(props.token)
+    if (props.personal) await submitPersonalAttempt(props.id)
+    else if (props.token) await submitGuestAttempt(props.token)
     else await submitAttempt(props.id)
     stage.value = 'done'
   } catch (e) {
@@ -147,7 +180,7 @@ async function finish() {
     <div class="mx-auto w-full max-w-xl flex-1 px-4 py-8 sm:py-12">
       <BrandMark class="mb-6" />
       <UiBreadcrumbs
-        v-if="!token"
+        v-if="hasOwnAccount"
         :items="[
           { label: 'Мои диагностики', to: { name: 'my' } },
           { label: 'Прохождение' },
@@ -161,6 +194,13 @@ async function finish() {
         <p class="mt-2 text-ink-muted">{{ error }}</p>
       </UiCard>
 
+      <UiCard v-else-if="stage === 'unlock'" class="mt-6 p-6">
+        <h1 class="text-xl font-bold">Диагностика по личному QR-коду</h1>
+        <p class="mt-2 text-sm text-ink-muted">После начала продолжить можно в этом браузере.</p>
+        <p v-if="error" role="alert" class="mt-3 rounded-control bg-red-100 px-3 py-2 text-sm text-red-800">{{ error }}</p>
+        <UiButton class="mt-4" variant="primary" :loading="busy" @click="unlock">Начать</UiButton>
+      </UiCard>
+
       <template v-else>
         <h1 class="mt-4 text-2xl font-bold">{{ attempt.test.title }}</h1>
 
@@ -168,7 +208,7 @@ async function finish() {
           <p v-if="attempt.test.description" class="whitespace-pre-line">{{ attempt.test.description }}</p>
           <p class="mt-4 text-sm text-ink-muted">
             Вопросов: {{ questions.length }}. Ответы сохраняются сразу.
-            {{ token ? 'Продолжить можно в этом браузере.' : 'Можно продолжить позже.' }}
+            {{ hasOwnAccount ? 'Можно продолжить позже.' : 'Продолжить можно в этом браузере.' }}
           </p>
           <form class="mt-5 grid gap-4" @submit.prevent="begin">
             <UiInput
@@ -222,7 +262,7 @@ async function finish() {
           <div class="mx-auto grid size-12 place-items-center rounded-full bg-brand-100 text-2xl text-brand-700" aria-hidden="true">✓</div>
           <h2 class="mt-4 text-xl font-bold">Спасибо!</h2>
           <p class="mt-2 text-ink-muted">Ответы отправлены. Результаты увидит психолог гимназии.</p>
-          <RouterLink v-if="!token" :to="{ name: 'my' }" class="mt-5 inline-block font-medium text-brand-700">К списку диагностик</RouterLink>
+          <RouterLink v-if="hasOwnAccount" :to="{ name: 'my' }" class="mt-5 inline-block font-medium text-brand-700">К списку диагностик</RouterLink>
         </UiCard>
       </template>
     </div>
