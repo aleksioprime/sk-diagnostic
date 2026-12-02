@@ -19,6 +19,8 @@ const cards = ref([])
 const sheet = ref(null)
 const busy = ref('')
 const error = ref('')
+const expiry = computed(() => formatDateTime(batch.value?.expires_at))
+const showCardExpiry = computed(() => cards.value.some((card) => card.expiry !== expiry.value))
 const rows = computed(() => Array.from({ length: Math.ceil(cards.value.length / 3) }, (_, index) => (
   cards.value.slice(index * 3, index * 3 + 3)
 )))
@@ -32,9 +34,10 @@ async function prepare() {
       batch.value = await issuePrintCodes(props.assignmentId)
       emit('issued', batch.value.codes.map((item) => item.attempt_id))
     }
-    cards.value = await Promise.all(batch.value.codes.map(async ({ attempt_id, full_name, code }) => ({
+    cards.value = await Promise.all(batch.value.codes.map(async ({ attempt_id, full_name, code, expires_at }) => ({
       id: attempt_id,
       name: full_name || 'Без имени',
+      expiry: formatDateTime(expires_at ?? batch.value.expires_at),
       image: await QRCode.toDataURL(personalQrUrl(router, attempt_id, code), { width: 480, margin: 4 }),
     })))
   } catch (e) {
@@ -47,7 +50,7 @@ async function prepare() {
 async function print() {
   if (busy.value || !sheet.value) return
   if (Date.parse(batch.value.expires_at) <= Date.now()) {
-    error.value = 'Срок действия кодов истёк. Подготовьте новые коды.'
+    error.value = 'На листе есть просроченные коды. Подготовьте лист снова.'
     batch.value = null
     cards.value = []
     return
@@ -68,18 +71,26 @@ async function print() {
 <template>
   <UiDialog v-model:open="open" title="Распечатать личные QR-коды" :busy="!!busy">
     <p v-if="!batch" class="text-sm text-ink-muted">
-      Новые коды заменят ранее выданные, если их ещё не активировали. Участники с активным доступом по QR смогут продолжить тест.
+      Действующие коды сохраняются. Новые коды выпускаются для участников без действующего доступа.
     </p>
     <p v-if="batch?.active_sessions" class="text-sm text-ink-muted">Уже активировали QR-код и могут продолжить тест: {{ batch.active_sessions }}.</p>
+    <p v-if="batch?.unavailable_codes" class="text-sm text-ink-muted">
+      Ранее выданные коды без копии для печати: {{ batch.unavailable_codes }}. Эти карточки действуют до своего срока.
+    </p>
     <p v-if="batch && !batch.codes.length" role="status" class="text-sm text-ink-muted">Для этой выдачи сейчас нет кодов для печати.</p>
     <template v-if="cards.length">
-      <p class="text-sm text-ink-muted">Кодов для печати: {{ cards.length }}. Действуют до {{ formatDateTime(batch.expires_at) }}.</p>
+      <p class="text-sm text-ink-muted">
+        Кодов для печати: {{ cards.length }}. {{ showCardExpiry ? 'Срок действия указан на карточках.' : `Действуют до ${expiry}.` }}
+      </p>
       <UiScrollList label="Личные QR-коды участников" class="max-h-[min(50dvh,26rem)]">
         <ul class="grid grid-cols-2 gap-3 p-3 sm:grid-cols-3">
           <li v-for="card in cards" :key="card.id" class="min-w-0">
             <figure class="grid justify-items-center text-center">
               <img :src="card.image" alt="QR-код для входа" class="aspect-square w-full max-w-36" />
-              <figcaption class="wrap-anywhere text-sm font-medium">{{ card.name }}</figcaption>
+              <figcaption class="wrap-anywhere text-sm font-medium">
+                {{ card.name }}
+                <span v-if="showCardExpiry" class="block text-xs text-ink-muted">До {{ card.expiry }}</span>
+              </figcaption>
             </figure>
           </li>
         </ul>
@@ -96,11 +107,14 @@ async function print() {
   <Teleport to="body">
     <section v-if="cards.length" ref="sheet" class="personal-qr-sheet">
       <h1>{{ assignmentTitle }}</h1>
-      <p>Личные QR-коды действуют до {{ formatDateTime(batch.expires_at) }}</p>
+      <p v-if="!showCardExpiry">Личные QR-коды действуют до {{ expiry }}</p>
       <div v-for="row in rows" :key="row[0].id" class="personal-qr-sheet-row">
         <figure v-for="card in row" :key="card.id" class="personal-qr-sheet-card">
           <img :src="card.image" alt="QR-код для входа" />
-          <figcaption>{{ card.name }}</figcaption>
+          <figcaption>
+            {{ card.name }}
+            <p v-if="showCardExpiry" class="personal-qr-sheet-expiry">До {{ card.expiry }}</p>
+          </figcaption>
         </figure>
       </div>
     </section>
@@ -141,7 +155,7 @@ async function print() {
   }
 
   .personal-qr-sheet > p {
-    margin: 0 0 4mm;
+    margin: 0;
     break-after: avoid;
   }
 
@@ -151,6 +165,10 @@ async function print() {
     gap: 3mm;
     margin-bottom: 3mm;
     break-inside: avoid;
+  }
+
+  .personal-qr-sheet-row:first-of-type {
+    margin-top: 4mm;
   }
 
   .personal-qr-sheet-card {
@@ -165,6 +183,11 @@ async function print() {
     width: 40mm;
     height: 40mm;
     margin: 0 auto 1mm;
+  }
+
+  .personal-qr-sheet-expiry {
+    margin-top: 1mm;
+    font-size: 9pt;
   }
 }
 </style>

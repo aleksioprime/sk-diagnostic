@@ -69,6 +69,7 @@ class Attempt(IdMixin, TimestampMixin, Base):
     guest_birth_date: Mapped[date | None] = mapped_column(Date)
     guest_gender: Mapped[str | None] = mapped_column(String(10))
     personal_code_hash: Mapped[str | None] = mapped_column(String(64))
+    personal_code_seed: Mapped[str | None] = mapped_column(String(43))
     personal_session_hash: Mapped[str | None] = mapped_column(String(64))
     personal_access_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     personal_birth_date: Mapped[date | None] = mapped_column(Date)

@@ -1,7 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta
 
-from sk_common.security import now_utc
+from sk_common.security import hash_secret, new_secret, now_utc
 from sqlalchemy import select
 
 from app.modules.attempts.models import STATUS_SUBMITTED, Answer, Attempt, RankingItem, Result
@@ -136,18 +136,25 @@ async def test_batch_print_respects_active_sessions_and_assignment_roster(db, cl
     async with other_client(client) as pupil, other_client(client) as new_pupil:
         assert (await pupil.post(print_path)).status_code == 401
         assert (await pupil.post(active_path + '/redeem', json={'code': active_code})).status_code == 200
-        response = await client.post(print_path)
+        response, repeated = await asyncio.gather(client.post(print_path), client.post(print_path))
         assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
         batch = response.json()
+        assert repeated.json() == batch
         assert datetime.fromisoformat(batch['expires_at']) == deadline
         assert batch['active_sessions'] == 1
+        assert batch['unavailable_codes'] == 0
         assert [row['attempt_id'] for row in batch['codes']] == [unissued, previous]
         assert [row['full_name'] for row in batch['codes']] == [people[0].full_name, people[1].full_name]
         assert (await pupil.get(active_path)).status_code == 200
-        assert (
-            await new_pupil.post(f'/api/v1/personal-attempts/{previous}/redeem', json={'code': previous_code})
-        ).status_code == 404
-        for row in batch['codes']:
+        assert batch['codes'][1]['code'] == previous_code
+
+        expiring = await db.get(Attempt, unissued, populate_existing=True)
+        expiring.personal_access_until = now_utc() - timedelta(seconds=1)
+        await db.commit()
+        reprint = (await client.post(print_path)).json()
+        assert reprint['codes'][0]['code'] != batch['codes'][0]['code']
+        assert reprint['codes'][1] == batch['codes'][1]
+        for row in reprint['codes']:
             path = f'/api/v1/personal-attempts/{row["attempt_id"]}/redeem'
             assert (await new_pupil.post(path, json={'code': row['code']})).status_code == 200
         assert (
@@ -155,3 +162,25 @@ async def test_batch_print_respects_active_sessions_and_assignment_roster(db, cl
         ).status_code == 200
         await client.patch(assignment_path, json={'is_active': False})
         assert (await client.post(print_path)).status_code == 409
+
+
+async def test_batch_print_preserves_legacy_code_without_seed(db, client):
+    await login_psychologist(db, client)
+    method = await ranking_test(db)
+    school, _ = await school_class(db, students=1)
+    created = (await client.post('/api/v1/assignments', json={'test_id': method.id, 'class_id': school.id})).json()
+    attempt_id = created['attempts'][0]['id']
+    attempt = await db.get(Attempt, attempt_id)
+    code = new_secret()
+    attempt.personal_code_hash = hash_secret(code)
+    attempt.personal_access_until = now_utc() + timedelta(minutes=5)
+    await db.commit()
+
+    response = await client.post(f'/api/v1/assignments/{created["id"]}/personal-access')
+    assert response.status_code == 200
+    assert response.json()['unavailable_codes'] == 1
+    assert response.json()['codes'] == []
+
+    async with other_client(client) as pupil:
+        redeem = await pupil.post(f'/api/v1/personal-attempts/{attempt_id}/redeem', json={'code': code})
+        assert redeem.status_code == 200

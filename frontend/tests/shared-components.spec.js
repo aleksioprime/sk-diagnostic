@@ -177,13 +177,14 @@ describe('состав класса в выдаче', () => {
     wrapper.unmount()
   })
 
-  it('готовит лист с QR-кодом и именем каждого участника и повторно печатает тот же лист', async () => {
+  it('повторно печатает те же личные QR-коды после открытия окна', async () => {
     const attempt = { id: 9, status: 'assigned', summary: {}, student: { person_id: 2, full_name: 'Новый ученик' } }
     api.getAssignment.mockResolvedValueOnce({ ...assignment, attempts: [attempt] })
-    api.issuePrintCodes.mockResolvedValueOnce({
+    const batch = {
       expires_at: new Date(Date.now() + 60000).toISOString(), active_sessions: 1,
       codes: [9, 10, 11, 12].map((id) => ({ attempt_id: id, full_name: `Участник ${id}`, code: `code-${id}` })),
-    })
+    }
+    api.issuePrintCodes.mockResolvedValueOnce(batch).mockResolvedValueOnce(batch)
     const print = vi.spyOn(window, 'print').mockImplementation(() => {})
     const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
     try {
@@ -206,6 +207,15 @@ describe('состав класса в выдаче', () => {
       await flushPromises()
       expect(print).toHaveBeenCalledTimes(2)
       expect(api.issuePrintCodes).toHaveBeenCalledExactlyOnceWith('7')
+      const links = QRCode.toDataURL.mock.calls.map(([url]) => url)
+      await dialog.findAll('button').find((button) => button.text() === 'Закрыть').trigger('click')
+      expect(document.querySelector('.personal-qr-sheet')).toBeNull()
+      await wrapper.findAll('button').find((button) => button.text() === 'Распечатать личные QR-коды').trigger('click')
+      const reopened = openDialog()
+      await reopened.findAll('button').find((button) => button.text() === 'Подготовить коды').trigger('click')
+      await flushPromises()
+      expect(api.issuePrintCodes).toHaveBeenCalledTimes(2)
+      expect(QRCode.toDataURL.mock.calls.slice(4).map(([url]) => url)).toEqual(links)
     } finally {
       print.mockRestore()
       wrapper.unmount()
