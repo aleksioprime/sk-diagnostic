@@ -251,6 +251,27 @@ async def test_named_assignment_searches_full_name_and_issues_only_to_selected_p
         assert (await other.get('/api/v1/my/attempts')).json() == []
 
 
+async def test_participant_list_filters_class_and_excludes_enrolled_before_pagination(db, client):
+    await login_psychologist(db, client)
+    test = await ranking_test(db)
+    study_class, students = await school_class(db, students=4)
+    students[3].is_active = False
+    db.add(Person(last_name='Ученик0', first_name='Тест', class_id=study_class.id, is_employee=True))
+    await db.commit()
+    response = await client.post('/api/v1/assignments', json={'test_id': test.id, 'person_ids': [students[0].id]})
+    assert response.status_code == 201, response.text
+
+    url = '/api/v1/participants'
+    params = {'class_id': study_class.id, 'assignment_id': response.json()['id'], 'limit': 1}
+    for offset, student in enumerate(students[1:3]):
+        page = await client.get(url, params={**params, 'offset': offset})
+        assert page.status_code == 200, page.text
+        assert [row['person_id'] for row in page.json()] == [student.id]
+    assert (await client.get(url, params={**params, 'offset': 2})).json() == []
+    search = await client.get(url, params={**params, 'q': 'Ученик3 Тест'})
+    assert [row['person_id'] for row in search.json()] == [students[2].id]
+
+
 async def test_access_rules(db, client):
     await login_as(db, client, email='teacher@example.org')
     assert (await client.get('/api/v1/assignments')).status_code == 403

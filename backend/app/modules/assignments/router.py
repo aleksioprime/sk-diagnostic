@@ -113,20 +113,26 @@ async def search_students(
     return [_student(p) for p in rows.unique()]
 
 
-@router.get('/participants', response_model=list[ParticipantOut], summary='Найти участника по ФИО')
-async def search_participants(
-    db: Db, _: PsychologistUser, q: Annotated[str, Query(min_length=2, max_length=100)]
+@router.get('/participants', response_model=list[ParticipantOut], summary='Список участников')
+async def list_participants(
+    db: Db,
+    _: PsychologistUser,
+    q: Annotated[str, Query(max_length=100)] = '',
+    class_id: Annotated[int | None, Query(gt=0)] = None,
+    assignment_id: Annotated[int | None, Query(gt=0)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[ParticipantOut]:
-    words = q.split()
-    if not words:
-        return []
     full_name = func.concat_ws(' ', Person.last_name, Person.first_name, Person.middle_name)
-    rows = await db.scalars(
-        select(Person)
-        .where(Person.is_active.is_(True), *(full_name.icontains(word, autoescape=True) for word in words))
-        .order_by(Person.last_name, Person.first_name, Person.id)
-        .limit(20)
+    query = select(Person).where(
+        Person.is_active.is_(True), *(full_name.icontains(word, autoescape=True) for word in q.split())
     )
+    if class_id is not None:
+        query = query.where(Person.class_id == class_id, Person.is_student.is_(True))
+    if assignment_id is not None:
+        enrolled = select(Attempt.id).where(Attempt.assignment_id == assignment_id, Attempt.person_id == Person.id)
+        query = query.where(~enrolled.exists())
+    rows = await db.scalars(query.order_by(Person.last_name, Person.first_name, Person.id).offset(offset).limit(limit))
     return [
         ParticipantOut(
             person_id=p.id,

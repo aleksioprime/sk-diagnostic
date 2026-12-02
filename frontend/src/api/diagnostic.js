@@ -19,7 +19,7 @@ export const submitGuestAttempt = (token) => http.post(`/v1/public/assignments/$
 // Психологическая служба
 export const listTests = () => get('/v1/tests')
 export const listClasses = () => get('/v1/classes')
-export const searchParticipants = (q) => get('/v1/participants', { params: { q } })
+export const listParticipants = (params, signal) => get('/v1/participants', { params, signal })
 export const setBirthDate = (personId, birthDate) => put(`/v1/persons/${personId}/birth-date`, { birth_date: birthDate })
 export const listAssignments = () => get('/v1/assignments')
 export const createAssignment = (body) => post('/v1/assignments', body)
