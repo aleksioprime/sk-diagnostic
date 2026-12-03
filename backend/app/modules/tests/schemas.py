@@ -46,6 +46,7 @@ class QuestionFile(_Strict):
     question_type: ImportedType
     is_required: bool = True
     is_random: bool = False
+    show_ranking_order: bool | None = None
     min_selections: int | None = None
     max_selections: int | None = None
     scale: str | None = Field(default=None, description='Код шкалы для вопроса типа scale')
@@ -127,6 +128,7 @@ class QuestionIn(BaseModel):
     question_type: str
     is_required: bool = True
     is_random: bool = False
+    show_ranking_order: bool | None = None
     scale_id: int | None = None
     options: list[OptionIn] = []
 
@@ -156,6 +158,7 @@ class ScaleOut(BaseModel):
 
 class QuestionOut(QuestionIn):
     id: int
+    show_ranking_order: bool
 
 
 class ContentOut(BaseModel):

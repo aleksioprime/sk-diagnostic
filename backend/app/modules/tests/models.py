@@ -7,6 +7,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 QUESTION_TYPES = ('single_choice', 'multiple_choice', 'scale', 'ranking', 'text', 'number', 'yes_no')
 
 
+def default_show_ranking_order(test_code: str, question_type: str) -> bool:
+    return question_type != 'ranking' or test_code not in ('domiki_emotion_primary', 'domiki_emotion_middle')
+
+
 class Scale(IdMixin, TimestampMixin, Base):
     """Шкала ответа: «Почти никогда … Почти всегда», цветовая шкала «Домиков»."""
 
@@ -71,6 +75,7 @@ class Question(IdMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default='true')
     # Варианты в случайном порядке (цвета в «Домиках»)
     is_random: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false')
+    show_ranking_order: Mapped[bool] = mapped_column(Boolean, default=True, server_default='true')
     min_selections: Mapped[int | None] = mapped_column(Integer)
     max_selections: Mapped[int | None] = mapped_column(Integer)
     scale_id: Mapped[int | None] = mapped_column(ForeignKey('scales.id', ondelete='SET NULL'))

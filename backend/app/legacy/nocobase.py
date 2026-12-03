@@ -33,7 +33,15 @@ from app.modules.attempts.models import (
     Attempt,
     RankingItem,
 )
-from app.modules.tests.models import QUESTION_TYPES, Option, Question, Scale, ScaleOption, Test
+from app.modules.tests.models import (
+    QUESTION_TYPES,
+    Option,
+    Question,
+    Scale,
+    ScaleOption,
+    Test,
+    default_show_ranking_order,
+)
 
 logger = logging.getLogger('sk_diagnostic.nocobase')
 
@@ -202,7 +210,9 @@ class Loader:
                 order=_int(row.get('order')) or 0,
                 is_active=row.get('is_active') is not False,
             )
-        for row in self.data['tests']:
+        tests = self.data['tests']
+        test_codes = {int(row['id']): _text(row.get('code'), 100) for row in tests}
+        for row in tests:
             await self._add(
                 'tests',
                 Test,
@@ -219,11 +229,12 @@ class Loader:
             if row.get('question_type') not in QUESTION_TYPES:
                 self.skip('questions', row['id'], f'неизвестный тип {row.get("question_type")}')
                 continue
+            test_id = int(row['test_id'])
             await self._add(
                 'questions',
                 Question,
                 row,
-                test_id=int(row['test_id']),
+                test_id=test_id,
                 order=_int(row.get('order')) or 0,
                 code=_text(row.get('code'), 100) or None,
                 text=_text(row.get('text')) or '—',
@@ -232,6 +243,7 @@ class Loader:
                 is_required=row.get('is_required') is not False,
                 is_active=row.get('is_active') is not False,
                 is_random=bool(row.get('random')),
+                show_ranking_order=default_show_ranking_order(test_codes.get(test_id, ''), row['question_type']),
                 min_selections=_int(row.get('min_selections')),
                 max_selections=_int(row.get('max_selections')),
                 scale_id=_int(row.get('scale_id')),

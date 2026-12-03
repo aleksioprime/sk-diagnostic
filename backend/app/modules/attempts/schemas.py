@@ -33,6 +33,7 @@ class QuestionOut(ORMModel):
     question_type: str
     is_required: bool
     is_random: bool
+    show_ranking_order: bool
     min_selections: int | None
     max_selections: int | None
     options: list[OptionOut]

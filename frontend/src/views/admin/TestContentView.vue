@@ -282,6 +282,7 @@ onBeforeRouteLeave(() => !saving.value && (!anythingDirty.value || window.confir
                 <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
                   <UiSwitch v-model="question.is_required" :disabled="locked" label="Обязательный" />
                   <UiSwitch v-if="hasOptions(question.question_type)" v-model="question.is_random" :disabled="locked" label="Варианты в случайном порядке" />
+                  <UiSwitch v-if="question.question_type === 'ranking'" v-model="question.show_ranking_order" label="Показывать выбранный порядок" />
                 </div>
                 <details class="text-sm" :open="!!question.description">
                   <summary class="cursor-pointer text-ink-muted">Дополнительно</summary>

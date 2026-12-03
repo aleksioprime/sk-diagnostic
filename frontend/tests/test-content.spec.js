@@ -68,7 +68,7 @@ describe('редактор вопросов', () => {
     expect(wrapper.text()).toContain('Вопрос 3: заполните текст')
   })
 
-  it('у выданной методики правятся только тексты', async () => {
+  it('у выданной методики можно править подписи вариантов', async () => {
     const wrapper = await open({ ...base, mode: 'text', lock_reason: 'Уже выдавали.' })
     expect(wrapper.text()).toContain('Уже выдавали.')
     await openQuestion(wrapper, 'Первый')
@@ -77,6 +77,18 @@ describe('редактор вопросов', () => {
     expect(byLabel(wrapper, 'Удалить вариант 1').exists()).toBe(false)
     expect(wrapper.find('input[aria-label="Баллы варианта 1"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('input[aria-label="Подпись варианта 1"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('сохраняет настройку показа порядка у выданного вопроса', async () => {
+    const ranking = { ...question(10, 'Цвета'), question_type: 'ranking', show_ranking_order: false }
+    const wrapper = await open({ ...base, mode: 'text', questions: [ranking] }, { question: '10' })
+    const toggle = wrapper.findAll('[role="switch"]').find((item) => item.text().includes('Показывать выбранный порядок'))
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    await toggle.trigger('click')
+    await button(wrapper, 'Сохранить вопросы').trigger('click')
+    await flushPromises()
+    expect(api.saveTestContent.mock.calls[0][1].questions[0].show_ranking_order).toBe(true)
+    wrapper.unmount()
   })
 })
 
