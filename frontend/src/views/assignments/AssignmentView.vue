@@ -49,11 +49,9 @@ const canPrintQr = computed(() => assignmentOpen.value && assignment.value.attem
   (attempt) => attempt.student.person_id && attempt.status !== 'submitted',
 ))
 
-// Колонки сводки: первые показатели результата (уровень, ВК и т. п.)
-const summaryLabels = computed(() => {
-  const keys = new Set(assignment.value?.attempts.flatMap((attempt) => Object.keys(attempt.summary)))
-  return [...keys].slice(0, 4)
-})
+const summaryLabels = computed(() => assignment.value?.summary_columns ?? [
+  ...new Set(assignment.value?.attempts.flatMap((attempt) => Object.keys(attempt.summary))),
+])
 const columns = computed(() => [
   { key: 'student', label: assignment.value?.class_id ? 'Ученик' : 'Участник', primary: true },
   { key: 'status', label: 'Статус' },
@@ -263,7 +261,12 @@ async function saveBirthDate() {
         </form>
       </UiDialog>
 
-      <UiTable v-if="assignment.attempts.length" class="mt-3" :label="`${participantLabel} в выдаче`" :columns="columns" :rows="assignment.attempts">
+      <UiTable
+        v-if="assignment.attempts.length || summaryLabels.length"
+        class="assignment-table mt-3 md:overflow-x-auto!"
+        role="region" aria-label="Таблица результатов" :tabindex="summaryLabels.length ? 0 : undefined"
+        :label="`${participantLabel} в выдаче`" :columns="columns" :rows="assignment.attempts"
+      >
         <template #cell-student="{ row: attempt }">
           <RouterLink v-if="attempt.status === 'submitted'" :to="{ name: 'attempt', params: { id: attempt.id } }" class="font-medium text-brand-700 hover:underline">
             {{ attempt.student.full_name }}
@@ -291,7 +294,7 @@ async function saveBirthDate() {
           </div>
         </template>
         <template v-for="(label, index) in summaryLabels" :key="label" #[`cell-summary-${index}`]="{ row: attempt }">
-          {{ attempt.summary[label] }}
+          <div class="md:max-w-64">{{ attempt.summary[label] }}</div>
         </template>
         <template #cell-actions="{ row: attempt }">
           <div class="flex w-max gap-2">
@@ -315,7 +318,7 @@ async function saveBirthDate() {
           </div>
         </template>
       </UiTable>
-      <p v-else class="mt-3 rounded-card border border-line bg-surface px-4 py-8 text-center text-ink-muted">В выдаче пока нет участников.</p>
+      <p v-if="!assignment.attempts.length" class="mt-3 rounded-card border border-line bg-surface px-4 py-8 text-center text-ink-muted">В выдаче пока нет участников.</p>
 
       <UiConfirm
         :open="!!removal"
@@ -339,3 +342,28 @@ async function saveBirthDate() {
     </template>
   </div>
 </template>
+
+<style scoped>
+@media (min-width: 48rem) {
+  .assignment-table :deep(th:first-child) {
+    min-width: 11rem;
+  }
+  .assignment-table :deep(th:nth-child(n + 3):not(:last-child)) {
+    min-width: 9rem;
+  }
+  .assignment-table :deep(:is(th, td):first-child) {
+    position: sticky;
+    inset-inline-start: 0;
+  }
+  .assignment-table :deep(:is(th, td):last-child) {
+    position: sticky;
+    inset-inline-end: 0;
+  }
+  .assignment-table :deep(th:is(:first-child, :last-child)) {
+    background-color: var(--color-canvas);
+  }
+  .assignment-table :deep(td:is(:first-child, :last-child)) {
+    background-color: var(--color-surface);
+  }
+}
+</style>

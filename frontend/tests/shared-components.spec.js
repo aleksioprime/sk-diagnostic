@@ -167,6 +167,21 @@ describe('состав класса в выдаче', () => {
 
   const assignment = { id: 7, title: 'Выдача', class_id: 1, is_active: true, attempts: [], total: 0, submitted: 0 }
 
+  it('показывает все столбцы методики до первого расчёта', async () => {
+    const summary_columns = ['Уровень', 'Сумма баллов', 'Интерпретация', 'Познавательная активность', 'Тревожность']
+    const attempt = { id: 9, status: 'assigned', summary: {}, student: { person_id: 2, full_name: 'Участник' } }
+    api.getAssignment.mockResolvedValueOnce({ ...assignment, attempts: [attempt], summary_columns })
+    const wrapper = mount(AssignmentView, { props: { id: '7' } })
+    await flushPromises()
+    const table = wrapper.get('table')
+    expect(table.findAll('th').map((header) => header.text())).toEqual([
+      'Ученик', 'Статус', ...summary_columns, 'Действия',
+    ])
+    const resultCells = table.findAll('tbody td').slice(2, -1)
+    expect(resultCells.map((cell) => cell.get('div').text())).toEqual(summary_columns.map(() => ''))
+    wrapper.unmount()
+  })
+
   it('объясняет психологу, кто управляет доступом к выдаче без автора', async () => {
     api.getAssignment.mockResolvedValueOnce(assignment)
     api.getAssignmentEditors.mockResolvedValueOnce({

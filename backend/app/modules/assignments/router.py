@@ -334,10 +334,11 @@ def _row(attempt: Attempt) -> AttemptRow:
 
 async def _detail(db, assignment: Assignment) -> AssignmentDetail:
     counts = (await service.status_counts(db, [assignment.id]))[assignment.id]
-    attempts = await service.assignment_attempts(db, assignment.id)
+    rows = [_row(a) for a in await service.assignment_attempts(db, assignment.id)]
     return AssignmentDetail(
         **_assignment_out(assignment, counts).model_dump(),
-        attempts=[_row(a) for a in attempts],
+        attempts=rows,
+        summary_columns=service.summary_columns(assignment.test.code, (key for row in rows for key in row.summary)),
         public_token=assignment.public_token if assignment.guest_name_policy else None,
     )
 
