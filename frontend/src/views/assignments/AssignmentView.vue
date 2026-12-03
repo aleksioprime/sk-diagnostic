@@ -8,6 +8,7 @@ import {
 import { errorMessage, UiBadge, UiBreadcrumbs, UiButton, UiConfirm, UiCopyField, UiDialog, UiInput, UiTable } from 'sk-ui'
 import AccessQrDialog from '@/components/AccessQrDialog.vue'
 import AssignmentActionsMenu from '@/components/AssignmentActionsMenu.vue'
+import AssignmentEditorsDialog from '@/components/AssignmentEditorsDialog.vue'
 import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
 import PersonalQrDialog from '@/components/PersonalQrDialog.vue'
 import PrintPersonalQrDialog from '@/components/PrintPersonalQrDialog.vue'
@@ -29,6 +30,7 @@ const editingBirthDate = ref(null)
 const birthDate = ref('')
 const birthDateError = ref('')
 const qrOpen = ref(false)
+const editorsOpen = ref(false)
 const personalQr = ref(null)
 const personalQrOpen = ref(false)
 const printQrOpen = ref(false)
@@ -203,11 +205,15 @@ async function saveBirthDate() {
         </div>
         <AssignmentActionsMenu
           :export-url="exportUrl(props.id)" :active="assignment.is_active" :busy="busy"
-          @qr="qrOpen = true" @recalculate="recalc" @toggle="toggle" @delete="deleting = true"
+          @qr="qrOpen = true" @recalculate="recalc" @editors="editorsOpen = true" @toggle="toggle" @delete="deleting = true"
         />
       </div>
 
       <AccessQrDialog v-if="qrOpen" v-model:open="qrOpen" :url="accessUrl" />
+      <AssignmentEditorsDialog
+        v-if="editorsOpen" v-model:open="editorsOpen" :assignment-id="props.id"
+        @saved="notice = 'Доступ к выдаче обновлён'"
+      />
       <PersonalQrDialog
         v-if="personalQrOpen" v-model:open="personalQrOpen" :attempt="personalQr"
         :can-issue="!!assignmentOpen && personalQr.status !== 'submitted'"

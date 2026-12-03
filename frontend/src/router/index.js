@@ -98,9 +98,7 @@ export const routes = [
       },
       {
         path: 'admin/psychologists',
-        name: 'admin-psychologists',
-        component: () => import('@/views/admin/PsychologistsView.vue'),
-        meta: { admin: true },
+        redirect: { name: 'admin-people' },
       },
     ],
   },

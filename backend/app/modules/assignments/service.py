@@ -67,6 +67,7 @@ async def create_assignment(db: AsyncSession, user: User, payload: AssignmentIn)
         public_token=await _new_token(db),
         guest_name_policy=payload.guest_name_policy,
         created_by_id=user.id,
+        editors_only=True,
     )
     db.add(assignment)
     await db.flush()

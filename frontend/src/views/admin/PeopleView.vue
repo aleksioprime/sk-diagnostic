@@ -1,7 +1,10 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { errorMessage, SkeletonTable, UiBadge, UiButton, UiCard, UiInput, UiSelect, UiSwitch, UiTable, useUrlQuery } from 'sk-ui'
-import { createUser, fetchPersons, fetchSyncRuns, fetchUsers, setPersonAdmin, startSync, updateUser } from '@/api/people'
+import {
+  createUser, fetchPersons, fetchPsychologists, fetchSyncRuns, fetchUsers, setPersonAdmin, setPsychologist, startSync,
+  updateUser,
+} from '@/api/people'
 import { updatePerson } from '@/api/diagnostic'
 import PersonEditCard from '@/components/PersonEditCard.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -29,7 +32,7 @@ const personColumns = [
   { key: 'kind', label: 'Тип' },
   { key: 'group', label: 'Класс или подразделение' },
   { key: 'email', label: 'Email' },
-  { key: 'admin', label: 'Администратор', fullWidth: true, mobileLabel: false },
+  { key: 'roles', label: 'Роли', fullWidth: true, mobileLabel: false },
 ]
 const userColumns = [
   { key: 'email', label: 'Email', primary: true },
@@ -105,6 +108,17 @@ async function runSync(mode) {
 
 const updatingUsers = ref(new Set())
 const updatingPersons = ref(new Set())
+const psychologistIds = ref(null)
+const roleError = ref('')
+
+async function loadRoles() {
+  roleError.value = ''
+  try {
+    psychologistIds.value = new Set((await fetchPsychologists()).map((person) => person.user_id))
+  } catch (e) {
+    roleError.value = errorMessage(e)
+  }
+}
 
 async function changeUser(user, field, value) {
   updatingUsers.value.add(user.id)
@@ -136,6 +150,31 @@ function personAdminLocked(person) {
   if (!person.email) return 'Нет email'
   if (!person.is_active && !person.is_superuser) return 'Отключён в SkolStream'
   return ''
+}
+
+function psychologistLocked(id, person, userActive = true) {
+  if (!psychologistIds.value) return 'Роли ещё не загружены'
+  if (psychologistIds.value.has(id)) return ''
+  if (!id && !person?.email) return 'Нет email'
+  if (!userActive || person?.is_active === false) return 'Учётная запись отключена'
+  return ''
+}
+
+async function changePsychologist(group, row, enabled) {
+  const isPerson = group === 'persons'
+  const pending = isPerson ? updatingPersons.value : updatingUsers.value
+  pending.add(row.id)
+  error.value = ''
+  try {
+    const result = await setPsychologist(group, row.id, enabled)
+    if (isPerson) row.user_id = result.user_id
+    if (result.is_psychologist) psychologistIds.value.add(result.user_id)
+    else psychologistIds.value.delete(result.user_id)
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    pending.delete(row.id)
+  }
 }
 
 const newUser = ref({ email: '', full_name: '', password: '', is_employee: true, is_student: false, is_superuser: false })
@@ -204,6 +243,7 @@ function formatDate(value) {
 }
 
 onMounted(loadSync)
+onMounted(loadRoles)
 </script>
 
 <template>
@@ -255,7 +295,7 @@ onMounted(loadSync)
           <UiButton type="submit" variant="primary" :loading="creating">Создать</UiButton>
         </div>
       </form>
-      <p class="mt-3 text-sm text-ink-muted">Сотрудников в психологическую службу добавляет администратор в разделе «Психологи». Пароль нужен, пока не настроена отправка писем. Ученика не из SkolStream психолог добавляет в выдачу поиском. Такой ученик входит по паролю. Данные внешних людей меняются по клику на имя в списке.</p>
+      <p class="mt-3 text-sm text-ink-muted">Пароль нужен, пока не настроена отправка писем. Ученика не из SkolStream психолог добавляет в выдачу поиском. Такой ученик входит по паролю. Данные внешних людей меняются по клику на имя в списке.</p>
     </UiCard>
 
     <p v-if="notice" role="status" class="rounded-control bg-green-100 px-4 py-3 text-green-800">{{ notice }}</p>
@@ -281,6 +321,10 @@ onMounted(loadSync)
     </div>
 
     <p v-if="error" role="alert" class="rounded-control bg-red-100 px-4 py-3 text-red-800">{{ error }}</p>
+    <div v-if="roleError" role="alert" class="flex flex-wrap items-center gap-2 text-sm text-red-700">
+      <span>Не удалось загрузить роли психологов. {{ roleError }}</span>
+      <UiButton size="sm" @click="loadRoles">Повторить</UiButton>
+    </div>
 
     <PersonEditCard v-if="editing" :key="editing" :person-id="editing" @saved="personSaved" @cancel="editing = null" />
 
@@ -308,16 +352,27 @@ onMounted(loadSync)
           {{ person.study_class?.name || person.departments.map((d) => d.name).join(', ') || person.organization || '-' }}
         </template>
         <template #cell-email="{ row: person }">{{ person.email || '-' }}</template>
-        <template #cell-admin="{ row: person }">
-          <UiSwitch
-            :model-value="person.is_superuser"
-            label="Администратор"
-            :disabled="!!personAdminLocked(person)"
-            :loading="updatingPersons.has(person.id)"
-            :title="personAdminLocked(person) || 'Права администратора сервиса'"
-            class="whitespace-nowrap"
-            @update:model-value="togglePersonAdmin(person, $event)"
-          />
+        <template #cell-roles="{ row: person }">
+          <div class="flex flex-wrap gap-x-4 md:grid md:justify-items-start">
+            <UiSwitch
+              :model-value="person.is_superuser"
+              label="Администратор"
+              :disabled="!!personAdminLocked(person)"
+              :loading="updatingPersons.has(person.id)"
+              :title="personAdminLocked(person) || 'Права администратора сервиса'"
+              class="whitespace-nowrap"
+              @update:model-value="togglePersonAdmin(person, $event)"
+            />
+            <UiSwitch
+              :model-value="psychologistIds?.has(person.user_id) ?? false"
+              label="Психолог"
+              :disabled="!!psychologistLocked(person.user_id, person)"
+              :loading="updatingPersons.has(person.id)"
+              :title="psychologistLocked(person.user_id, person) || 'Создание выдач и доступ к назначенным диагностикам'"
+              class="whitespace-nowrap"
+              @update:model-value="changePsychologist('persons', person, $event)"
+            />
+          </div>
         </template>
       </UiTable>
       <UiTable v-else label="Учётные записи" :columns="userColumns" :rows="page.items">
@@ -345,6 +400,15 @@ onMounted(loadSync)
               :loading="updatingUsers.has(user.id)"
               class="whitespace-nowrap"
               @update:model-value="changeUser(user, 'is_superuser', $event)"
+            />
+            <UiSwitch
+              :model-value="psychologistIds?.has(user.id) ?? false"
+              label="Психолог"
+              :disabled="!!psychologistLocked(user.id, user.person, user.is_active)"
+              :loading="updatingUsers.has(user.id)"
+              :title="psychologistLocked(user.id, user.person, user.is_active) || 'Создание выдач и доступ к назначенным диагностикам'"
+              class="whitespace-nowrap"
+              @update:model-value="changePsychologist('users', user, $event)"
             />
           </div>
         </template>

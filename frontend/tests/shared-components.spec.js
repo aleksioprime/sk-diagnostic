@@ -32,6 +32,8 @@ vi.mock('@/api/diagnostic', () => ({
   listClasses: vi.fn(async () => [{ id: 1, name: '5А', students_count: 2 }]),
   createAssignment: vi.fn(async () => ({ id: 7 })),
   getAssignment: vi.fn(),
+  getAssignmentEditors: vi.fn(),
+  setAssignmentEditors: vi.fn(),
   setAttemptBirthDate: vi.fn(),
   issuePrintCodes: vi.fn(),
   deleteAssignment: vi.fn(),
@@ -126,6 +128,31 @@ describe('состав класса в выдаче', () => {
   afterEach(() => vi.clearAllMocks())
 
   const assignment = { id: 7, title: 'Выдача', class_id: 1, is_active: true, attempts: [], total: 0, submitted: 0 }
+
+  it('ограничивает доступ к выдаче выбранными психологами из меню действий', async () => {
+    api.getAssignment.mockResolvedValueOnce(assignment)
+    api.getAssignmentEditors.mockResolvedValueOnce({
+      can_manage: true, editors_only: false, author: { user_id: 5, full_name: 'Автор' },
+      editors: [], available: [{ user_id: 6, full_name: 'Психолог' }],
+    })
+    api.setAssignmentEditors.mockResolvedValueOnce({})
+    const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
+    await flushPromises()
+    const menu = await openActions(wrapper)
+    await menu.findAll('[role="menuitem"]').find((item) => item.text() === 'Редакторы выдачи').trigger('click')
+    await flushPromises()
+    const dialog = openDialog()
+    expect(api.getAssignmentEditors).toHaveBeenCalledWith('7')
+    expect(dialog.text()).toContain('Выдачу видят все психологи.')
+    await dialog.get('[role="switch"]').trigger('click')
+    await dialog.get('input[type="checkbox"]').setValue(true)
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.setAssignmentEditors).toHaveBeenCalledWith('7', { editors_only: true, user_ids: [6] })
+    expect(wrapper.get('[role="status"]').text()).toBe('Доступ к выдаче обновлён')
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    wrapper.unmount()
+  })
 
   it.each([
     [null, '/my'],

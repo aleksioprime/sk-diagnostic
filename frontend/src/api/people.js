@@ -20,6 +20,16 @@ export async function setPersonAdmin(id, isSuperuser) {
   return data
 }
 
+export async function fetchPsychologists() {
+  const { data } = await http.get('/v1/psychologists')
+  return data
+}
+
+export async function setPsychologist(group, id, enabled) {
+  const { data } = await http.put(`/v1/people/${group}/${id}/psychologist`, { is_psychologist: enabled })
+  return data
+}
+
 export async function fetchSyncRuns() {
   const { data } = await http.get('/v1/people/sync')
   return data

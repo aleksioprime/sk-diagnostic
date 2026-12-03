@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createUser } from '@/api/people'
+import { createUser, fetchPersons, setPsychologist } from '@/api/people'
 import { updatePerson } from '@/api/diagnostic'
 import PersonEditCard from '@/components/PersonEditCard.vue'
 import PeopleView from '@/views/admin/PeopleView.vue'
@@ -19,6 +19,8 @@ vi.mock('@/api/people', () => ({
   createUser: vi.fn(async (body) => ({ email: body.email, has_password: !!body.password, person: { id: 9 } })),
   fetchPersons: vi.fn(async () => ({ items: [], total: 0 })),
   fetchUsers: vi.fn(async () => ({ items: [], total: 0 })),
+  fetchPsychologists: vi.fn(async () => []),
+  setPsychologist: vi.fn(),
   fetchSyncRuns: vi.fn(async () => []),
   setPersonAdmin: vi.fn(),
   startSync: vi.fn(),
@@ -39,6 +41,23 @@ async function openForm() {
 }
 
 afterEach(() => vi.clearAllMocks())
+
+it('назначает роль психолога персоне без учётной записи', async () => {
+  fetchPersons.mockResolvedValueOnce({
+    total: 1, items: [{ id: 8, user_id: null, full_name: 'Сотрудник', email: 'staff@example.org',
+      is_active: true, is_employee: true, is_superuser: false, departments: [] }],
+  })
+  setPsychologist.mockResolvedValueOnce({ user_id: 14, is_psychologist: true })
+  const wrapper = mount(PeopleView)
+  await flushPromises()
+  const role = wrapper.findAll('[role="switch"]').find((item) => item.text() === 'Психолог')
+  expect(role.attributes('aria-checked')).toBe('false')
+  await role.trigger('click')
+  await flushPromises()
+  expect(setPsychologist).toHaveBeenCalledWith('persons', 8, true)
+  expect(role.attributes('aria-checked')).toBe('true')
+  wrapper.unmount()
+})
 
 describe('новый ученик не из SkolStream', () => {
   it('без пароля не создаётся', async () => {
