@@ -3,6 +3,7 @@
 import json
 import secrets
 from collections import Counter
+from collections.abc import Iterable
 from io import BytesIO
 from uuid import UUID
 
@@ -159,6 +160,31 @@ async def assignment_attempts(db: AsyncSession, assignment_id: int) -> list[Atte
 
 
 # --- Краткий итог для таблиц и выгрузки -----------------------------------------------------
+
+DOMIKI_SUMMARY_COLUMNS = (
+    'Вегетативный коэффициент',
+    'Эмоциональный фон',
+    'Самооценка',
+    'Отношение к школе',
+    'Обратить внимание',
+)
+DEFAULT_SUMMARY_COLUMNS = {
+    'motivation_learning': (
+        'Уровень',
+        'Сумма баллов',
+        'Интерпретация',
+        'Познавательная активность',
+        'Мотивация достижения',
+        'Тревожность',
+        'Гнев',
+    ),
+    'domiki_emotion_primary': DOMIKI_SUMMARY_COLUMNS,
+    'domiki_emotion_middle': DOMIKI_SUMMARY_COLUMNS,
+}
+
+
+def summary_columns(test_code: str, result_keys: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys((*DEFAULT_SUMMARY_COLUMNS.get(test_code, ()), *result_keys)))
 
 
 def summary(data: dict | None) -> dict[str, str]:

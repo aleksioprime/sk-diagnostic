@@ -97,6 +97,17 @@ async def test_student_passes_motivation(db, client):
     test = await motivation_test(db)
     study_class, students = await school_class(db)
     assignment = await _assign(db, client, test, study_class)
+    columns = [
+        'Уровень',
+        'Сумма баллов',
+        'Интерпретация',
+        'Познавательная активность',
+        'Мотивация достижения',
+        'Тревожность',
+        'Гнев',
+    ]
+    assert assignment['summary_columns'] == columns
+    assert all(not attempt['summary'] for attempt in assignment['attempts'])
 
     async with other_client(client) as pupil:
         await login_student(db, pupil, students[0])
@@ -149,6 +160,8 @@ async def test_student_passes_motivation(db, client):
 
     overview = (await client.get(f'/api/v1/assignments/{assignment["id"]}')).json()
     assert overview['submitted'] == 1 and overview['assigned'] == 2
+    assert overview['summary_columns'] == columns
+    assert list(detail['summary']) == columns
 
     export = await client.get(f'/api/v1/assignments/{assignment["id"]}/export.xlsx')
     rows = list(load_workbook(BytesIO(export.content))['Результаты'].values)

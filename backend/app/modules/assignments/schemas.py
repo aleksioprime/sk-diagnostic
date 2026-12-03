@@ -150,6 +150,7 @@ class AttemptRow(BaseModel):
 
 class AssignmentDetail(AssignmentOut):
     attempts: list[AttemptRow]
+    summary_columns: list[str]
     public_token: str | None = None
 
 
