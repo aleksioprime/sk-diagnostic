@@ -7,7 +7,7 @@ const props = defineProps({
   active: { type: Boolean, required: true },
   busy: { type: String, default: '' },
 })
-const emit = defineEmits(['qr', 'recalculate', 'toggle', 'delete'])
+const emit = defineEmits(['qr', 'recalculate', 'editors', 'toggle', 'delete'])
 const id = useId()
 const root = ref(null)
 const menu = ref(null)
@@ -100,6 +100,7 @@ onBeforeUnmount(() => {
       <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('qr')">QR-код для входа</button>
       <a :href="exportUrl" role="menuitem" tabindex="-1" :class="itemClass" @click="close(true)">Скачать Excel</a>
       <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('recalculate')">Пересчитать</button>
+      <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('editors')">Редакторы выдачи</button>
       <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('toggle')">
         {{ active ? 'Закрыть выдачу' : 'Открыть снова' }}
       </button>

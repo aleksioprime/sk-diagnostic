@@ -50,9 +50,19 @@ class Assignment(IdMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default='true')
     closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
+    editors_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false')
 
     test: Mapped[Test] = relationship(lazy='joined')
     study_class: Mapped[StudyClass | None] = relationship(lazy='joined')
+
+
+class AssignmentEditor(Base):
+    __tablename__ = 'assignment_editors'
+
+    assignment_id: Mapped[int] = mapped_column(ForeignKey('assignments.id', ondelete='CASCADE'), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey('psychologists.user_id', ondelete='CASCADE'), primary_key=True, index=True
+    )
 
 
 class Attempt(IdMixin, TimestampMixin, Base):

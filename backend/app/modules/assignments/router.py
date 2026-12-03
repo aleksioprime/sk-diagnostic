@@ -11,13 +11,17 @@ from sk_common.people.models import PERSON_SOURCE_SKOLSTREAM, AcademicYear, Pers
 from sk_common.people.service import ensure_user, normalize_email
 from sk_common.security import hash_password, now_utc
 from sk_common.skolstream import SkolstreamClient, get_skolstream_client
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, insert, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.modules.assignments import service
+from app.modules.assignments import access, service
 from app.modules.assignments.schemas import (
     AddStudentsIn,
     AnswerView,
     AssignmentDetail,
+    AssignmentEditorOut,
+    AssignmentEditorsIn,
+    AssignmentEditorsOut,
     AssignmentIn,
     AssignmentOut,
     AssignmentPatch,
@@ -30,11 +34,13 @@ from app.modules.assignments.schemas import (
     PersonEditIn,
     PersonEditOut,
     PsychologistOut,
+    PsychologistRoleIn,
+    PsychologistRoleOut,
     PsychologistsIn,
     StudentOut,
 )
 from app.modules.attempts import service as attempts_service
-from app.modules.attempts.models import STATUS_SUBMITTED, Assignment, Attempt
+from app.modules.attempts.models import STATUS_SUBMITTED, Assignment, AssignmentEditor, Attempt
 from app.modules.attempts.schemas import TestBrief
 from app.modules.staff.models import Psychologist
 from app.modules.staff.permissions import PsychologistUser
@@ -116,7 +122,7 @@ async def search_students(
 @router.get('/participants', response_model=list[ParticipantOut], summary='Список участников')
 async def list_participants(
     db: Db,
-    _: PsychologistUser,
+    user: PsychologistUser,
     q: Annotated[str, Query(max_length=100)] = '',
     class_id: Annotated[int | None, Query(gt=0)] = None,
     assignment_id: Annotated[int | None, Query(gt=0)] = None,
@@ -130,6 +136,7 @@ async def list_participants(
     if class_id is not None:
         query = query.where(Person.class_id == class_id, Person.is_student.is_(True))
     if assignment_id is not None:
+        await access.get_assignment(db, user, assignment_id)
         enrolled = select(Attempt.id).where(Attempt.assignment_id == assignment_id, Attempt.person_id == Person.id)
         query = query.where(~enrolled.exists())
     rows = await db.scalars(query.order_by(Person.last_name, Person.first_name, Person.id).offset(offset).limit(limit))
@@ -295,13 +302,6 @@ def _row(attempt: Attempt) -> AttemptRow:
     )
 
 
-async def _assignment(db, assignment_id: int) -> Assignment:
-    assignment = await db.get(Assignment, assignment_id)
-    if assignment is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Выдача не найдена')
-    return assignment
-
-
 async def _detail(db, assignment: Assignment) -> AssignmentDetail:
     counts = (await service.status_counts(db, [assignment.id]))[assignment.id]
     attempts = await service.assignment_attempts(db, assignment.id)
@@ -313,8 +313,9 @@ async def _detail(db, assignment: Assignment) -> AssignmentDetail:
 
 
 @router.get('/assignments', response_model=list[AssignmentOut], summary='Выдачи методик')
-async def list_assignments(db: Db, _: PsychologistUser) -> list[AssignmentOut]:
-    rows = list((await db.scalars(select(Assignment).order_by(Assignment.created_at.desc()))).unique())
+async def list_assignments(db: Db, user: PsychologistUser) -> list[AssignmentOut]:
+    query = select(Assignment).where(access.visible_assignments(user)).order_by(Assignment.created_at.desc())
+    rows = list((await db.scalars(query)).unique())
     counts = await service.status_counts(db, [a.id for a in rows])
     return [_assignment_out(a, counts[a.id]) for a in rows]
 
@@ -328,15 +329,85 @@ async def create_assignment(payload: AssignmentIn, db: Db, user: PsychologistUse
 
 
 @router.get('/assignments/{assignment_id}', response_model=AssignmentDetail, summary='Выдача с учениками')
-async def get_assignment(assignment_id: int, db: Db, _: PsychologistUser) -> AssignmentDetail:
-    return await _detail(db, await _assignment(db, assignment_id))
+async def get_assignment(assignment_id: int, db: Db, user: PsychologistUser) -> AssignmentDetail:
+    return await _detail(db, await access.get_assignment(db, user, assignment_id))
+
+
+def _editor_out(user: User) -> AssignmentEditorOut:
+    return AssignmentEditorOut(user_id=user.id, full_name=(user.person.full_name if user.person else '') or user.email)
+
+
+async def _editors_out(db: Db, assignment: Assignment, user: User) -> AssignmentEditorsOut:
+    manages = access.can_manage_editors(assignment, user)
+    selected = set(
+        await db.scalars(select(AssignmentEditor.user_id).where(AssignmentEditor.assignment_id == assignment.id))
+    )
+    author = await db.get(User, assignment.created_by_id) if assignment.created_by_id is not None else None
+    query = select(User).join(Psychologist, Psychologist.user_id == User.id)
+    if not manages:
+        query = query.where(User.id.in_(selected))
+    eligible = sorted(
+        (_editor_out(person) for person in (await db.scalars(query)).unique()),
+        key=lambda editor: editor.full_name.casefold(),
+    )
+    return AssignmentEditorsOut(
+        editors_only=assignment.editors_only,
+        can_manage=manages,
+        author=_editor_out(author) if author else None,
+        editors=[editor for editor in eligible if editor.user_id in selected],
+        available=[editor for editor in eligible if editor.user_id != assignment.created_by_id] if manages else [],
+    )
+
+
+@router.get('/assignments/{assignment_id}/editors', response_model=AssignmentEditorsOut, summary='Редакторы выдачи')
+async def get_assignment_editors(assignment_id: int, db: Db, user: PsychologistUser) -> AssignmentEditorsOut:
+    return await _editors_out(db, await access.get_assignment(db, user, assignment_id), user)
+
+
+@router.put(
+    '/assignments/{assignment_id}/editors', response_model=AssignmentEditorsOut, summary='Настроить доступ к выдаче'
+)
+async def set_assignment_editors(
+    assignment_id: int, payload: AssignmentEditorsIn, db: Db, user: PsychologistUser
+) -> AssignmentEditorsOut:
+    assignment = await access.get_assignment(db, user, assignment_id, lock=True)
+    if not access.can_manage_editors(assignment, user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, 'Список редакторов меняет автор выдачи или администратор')
+    wanted = set(payload.user_ids) - {assignment.created_by_id}
+    if wanted:
+        candidates = await db.scalars(
+            select(Psychologist.user_id)
+            .where(Psychologist.user_id.in_(wanted))
+            .with_for_update(read=True, key_share=True)
+        )
+        if set(candidates) != wanted:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Выберите сотрудников психологической службы')
+    assignment.editors_only = payload.editors_only
+    await db.execute(delete(AssignmentEditor).where(AssignmentEditor.assignment_id == assignment.id))
+    if wanted:
+        await db.execute(
+            insert(AssignmentEditor),
+            [{'assignment_id': assignment.id, 'user_id': user_id} for user_id in sorted(wanted)],
+        )
+    record(
+        db,
+        'assignment.editors.set',
+        'assignment',
+        assignment.id,
+        user.id,
+        editors_only=payload.editors_only,
+        editor_user_ids=sorted(wanted),
+    )
+    result = await _editors_out(db, assignment, user)
+    await db.commit()
+    return result
 
 
 @router.patch('/assignments/{assignment_id}', response_model=AssignmentDetail, summary='Изменить выдачу')
 async def update_assignment(
     assignment_id: int, payload: AssignmentPatch, db: Db, user: PsychologistUser
 ) -> AssignmentDetail:
-    assignment = await _assignment(db, assignment_id)
+    assignment = await access.get_assignment(db, user, assignment_id, lock=True)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(assignment, field, value)
     record(
@@ -353,9 +424,8 @@ async def update_assignment(
 
 @router.delete('/assignments/{assignment_id}', status_code=204, summary='Удалить выдачу и результаты')
 async def delete_assignment(assignment_id: int, db: Db, user: PsychologistUser) -> Response:
-    removed = await db.scalar(delete(Assignment).where(Assignment.id == assignment_id).returning(Assignment.id))
-    if removed is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Выдача не найдена')
+    await access.get_assignment(db, user, assignment_id, lock=True)
+    await db.execute(delete(Assignment).where(Assignment.id == assignment_id))
     record(db, 'assignment.delete', 'assignment', assignment_id, user.id)
     await db.commit()
     return Response(status_code=204)
@@ -370,7 +440,7 @@ async def sync_class(
     user: PsychologistUser,
     skolstream: Annotated[SkolstreamClient, Depends(get_skolstream_client)],
 ) -> AssignmentSyncOut:
-    assignment = await _assignment(db, assignment_id)
+    assignment = await access.get_assignment(db, user, assignment_id, lock=True)
     study_class = assignment.study_class
     if study_class is None:
         raise HTTPException(status.HTTP_409_CONFLICT, 'У этой выдачи нет класса')
@@ -381,8 +451,8 @@ async def sync_class(
 
 
 @router.post('/assignments/{assignment_id}/students', response_model=AssignmentDetail, summary='Добавить учеников')
-async def add_students(assignment_id: int, payload: AddStudentsIn, db: Db, _: PsychologistUser) -> AssignmentDetail:
-    assignment = await _assignment(db, assignment_id)
+async def add_students(assignment_id: int, payload: AddStudentsIn, db: Db, user: PsychologistUser) -> AssignmentDetail:
+    assignment = await access.get_assignment(db, user, assignment_id, lock=True)
     if assignment.guest_name_policy:
         raise HTTPException(status.HTTP_409_CONFLICT, 'Участники этой выдачи начинают диагностику по ссылке')
     await service.check_participants(db, payload.person_ids)
@@ -395,7 +465,7 @@ async def add_students(assignment_id: int, payload: AddStudentsIn, db: Db, _: Ps
     '/assignments/{assignment_id}/recalculate', response_model=AssignmentDetail, summary='Пересчитать результаты'
 )
 async def recalculate_assignment(assignment_id: int, db: Db, user: PsychologistUser) -> AssignmentDetail:
-    assignment = await _assignment(db, assignment_id)
+    assignment = await access.get_assignment(db, user, assignment_id, lock=True)
     for attempt in await service.assignment_attempts(db, assignment.id):
         if attempt.status == STATUS_SUBMITTED:
             await attempts_service.calculate(db, attempt)
@@ -406,7 +476,7 @@ async def recalculate_assignment(assignment_id: int, db: Db, user: PsychologistU
 
 @router.get('/assignments/{assignment_id}/export.xlsx', summary='Результаты в Excel')
 async def export(assignment_id: int, db: Db, user: PsychologistUser) -> Response:
-    assignment = await _assignment(db, assignment_id)
+    assignment = await access.get_assignment(db, user, assignment_id)
     content = service.export_xlsx(assignment, await service.assignment_attempts(db, assignment.id))
     record(db, 'assignment.export', 'assignment', assignment.id, user.id)
     await db.commit()
@@ -419,8 +489,8 @@ async def export(assignment_id: int, db: Db, user: PsychologistUser) -> Response
 # --- Попытки --------------------------------------------------------------------------------
 
 
-async def _attempt(db, attempt_id: int) -> Attempt:
-    attempt = await db.get(Attempt, attempt_id)
+async def _attempt(db: Db, user: User, attempt_id: int, *, lock: bool = False) -> Attempt:
+    attempt = await access.find_staff_attempt(db, user, attempt_id, lock=lock)
     if attempt is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, 'Попытка не найдена')
     return attempt
@@ -444,8 +514,8 @@ def _answer_text(question: Question, answer) -> str | None:
 
 
 @router.get('/attempts/{attempt_id}', response_model=AttemptDetail, summary='Попытка: ответы и результат')
-async def get_attempt(attempt_id: int, db: Db, _: PsychologistUser) -> AttemptDetail:
-    attempt = await _attempt(db, attempt_id)
+async def get_attempt(attempt_id: int, db: Db, user: PsychologistUser) -> AttemptDetail:
+    attempt = await _attempt(db, user, attempt_id)
     test = attempt.assignment.test
     by_question = {a.question_id: a for a in attempt.answers}
     answers = [
@@ -472,9 +542,7 @@ async def get_attempt(attempt_id: int, db: Db, _: PsychologistUser) -> AttemptDe
 
 @router.put('/attempts/{attempt_id}/birth-date', response_model=StudentOut, summary='Исправить дату рождения участника')
 async def set_attempt_birth_date(attempt_id: int, payload: BirthDateIn, db: Db, user: PsychologistUser) -> StudentOut:
-    attempt = await attempts_service.find_attempt(db, attempt_id, lock=True)
-    if attempt is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Попытка не найдена')
+    attempt = await _attempt(db, user, attempt_id, lock=True)
     if payload.birth_date and payload.birth_date > date.today():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Дата рождения не может быть в будущем')
     if attempt.person is None:
@@ -490,7 +558,7 @@ async def set_attempt_birth_date(attempt_id: int, payload: BirthDateIn, db: Db, 
 
 @router.post('/attempts/{attempt_id}/recalculate', response_model=AttemptDetail, summary='Пересчитать результат')
 async def recalculate_attempt(attempt_id: int, db: Db, user: PsychologistUser) -> AttemptDetail:
-    attempt = await _attempt(db, attempt_id)
+    attempt = await _attempt(db, user, attempt_id, lock=True)
     if attempt.status != STATUS_SUBMITTED:
         raise HTTPException(status.HTTP_409_CONFLICT, 'Ученик ещё не завершил диагностику')
     await attempts_service.calculate(db, attempt)
@@ -501,13 +569,11 @@ async def recalculate_attempt(attempt_id: int, db: Db, user: PsychologistUser) -
 
 @router.delete('/attempts/{attempt_id}', status_code=204, summary='Удалить попытку из выдачи')
 async def delete_attempt(attempt_id: int, db: Db, user: PsychologistUser) -> Response:
-    removed = await db.execute(
-        delete(Attempt).where(Attempt.id == attempt_id).returning(Attempt.assignment_id, Attempt.status)
+    attempt = await _attempt(db, user, attempt_id, lock=True)
+    record(
+        db, 'attempt.delete', 'attempt', attempt_id, user.id, assignment_id=attempt.assignment_id, status=attempt.status
     )
-    row = removed.one_or_none()
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Попытка не найдена')
-    record(db, 'attempt.delete', 'attempt', attempt_id, user.id, assignment_id=row.assignment_id, status=row.status)
+    await db.execute(delete(Attempt).where(Attempt.id == attempt_id))
     await db.commit()
     return Response(status_code=204)
 
@@ -531,6 +597,51 @@ async def _psychologists(db) -> list[PsychologistOut]:
 @router.get('/psychologists', response_model=list[PsychologistOut], summary='Психологическая служба')
 async def list_psychologists(db: Db, _: AdminUser) -> list[PsychologistOut]:
     return await _psychologists(db)
+
+
+async def _set_psychologist(db: Db, admin: User, user: User, enabled: bool) -> PsychologistRoleOut:
+    if enabled:
+        if reason := user.block_reason():
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, reason)
+        await db.execute(pg_insert(Psychologist).values(user_id=user.id).on_conflict_do_nothing())
+    else:
+        await db.execute(delete(Psychologist).where(Psychologist.user_id == user.id))
+    record(db, 'psychologist.set', 'user', user.id, admin.id, is_psychologist=enabled)
+    await db.commit()
+    return PsychologistRoleOut(user_id=user.id, is_psychologist=enabled)
+
+
+@router.put(
+    '/people/persons/{person_id}/psychologist', response_model=PsychologistRoleOut, summary='Права психолога персоны'
+)
+async def set_person_psychologist(
+    person_id: int, payload: PsychologistRoleIn, db: Db, admin: AdminUser
+) -> PsychologistRoleOut:
+    person = await db.scalar(select(Person).where(Person.id == person_id).with_for_update(of=Person))
+    if person is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Человек не найден')
+    user = await _person_user(db, person)
+    if user is None:
+        if not payload.is_psychologist:
+            return PsychologistRoleOut(user_id=None, is_psychologist=False)
+        if not person.email:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, 'У персоны нет email: учётную запись не создать')
+        user = await ensure_user(db, person, person.email)
+        if user.person_id != person.id:
+            raise HTTPException(status.HTTP_409_CONFLICT, 'Email уже связан с другой персоной')
+    return await _set_psychologist(db, admin, user, payload.is_psychologist)
+
+
+@router.put(
+    '/people/users/{user_id}/psychologist', response_model=PsychologistRoleOut, summary='Права психолога учётной записи'
+)
+async def set_user_psychologist(
+    user_id: int, payload: PsychologistRoleIn, db: Db, admin: AdminUser
+) -> PsychologistRoleOut:
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Учётная запись не найдена')
+    return await _set_psychologist(db, admin, user, payload.is_psychologist)
 
 
 @router.put('/psychologists', response_model=list[PsychologistOut], summary='Назначить психологов')

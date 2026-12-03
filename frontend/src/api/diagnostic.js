@@ -30,6 +30,8 @@ export const setBirthDate = (personId, birthDate) => put(`/v1/persons/${personId
 export const listAssignments = () => get('/v1/assignments')
 export const createAssignment = (body) => post('/v1/assignments', body)
 export const getAssignment = (id) => get(`/v1/assignments/${id}`)
+export const getAssignmentEditors = (id) => get(`/v1/assignments/${id}/editors`)
+export const setAssignmentEditors = (id, body) => put(`/v1/assignments/${id}/editors`, body)
 export const issuePrintCodes = (id) => post(`/v1/assignments/${id}/personal-access`)
 export const updateAssignment = (id, body) => patch(`/v1/assignments/${id}`, body)
 export const deleteAssignment = (id) => http.delete(`/v1/assignments/${id}`)
@@ -45,11 +47,8 @@ export const issuePersonalAccess = (id) => post(`/v1/attempts/${id}/personal-acc
 export const revokePersonalAccess = (id) => http.delete(`/v1/attempts/${id}/personal-access`)
 
 // Администратор
-export const listPsychologists = () => get('/v1/psychologists')
-export const setPsychologists = (personIds) => put('/v1/psychologists', { person_ids: personIds })
 export const getPerson = (id) => get(`/v1/persons/${id}`)
 export const updatePerson = (id, body) => patch(`/v1/persons/${id}`, body)
-export const searchEmployees = (q) => get('/v1/directory/employees', { params: { q } })
 
 // Администратор: методики и скрипты расчёта
 export const listAdminTests = () => get('/v1/admin/tests')

@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import raiseload
 
 from app.core.config import settings
+from app.modules.assignments.access import find_staff_attempt, get_assignment
 from app.modules.attempts import service
 from app.modules.attempts.models import STATUS_SUBMITTED, Assignment, Attempt
 from app.modules.attempts.router import attempt_out
@@ -89,7 +90,7 @@ def _issue_code(attempt: Attempt, expires_at: datetime) -> str:
     '/attempts/{attempt_id}/personal-access', response_model=CodeOut, summary='Выдать личный QR-код'
 )
 async def issue(attempt_id: int, db: Db, user: PsychologistUser, response: Response) -> CodeOut:
-    attempt = await service.find_attempt(db, attempt_id, lock=True)
+    attempt = await find_staff_attempt(db, user, attempt_id, lock=True)
     if attempt is None or attempt.person is None or not attempt.person.is_active:
         raise _unavailable()
     if attempt.status == STATUS_SUBMITTED or not service.assignment_is_open(attempt.assignment):
@@ -108,11 +109,7 @@ async def issue(attempt_id: int, db: Db, user: PsychologistUser, response: Respo
     summary='Подготовить QR для печати',
 )
 async def issue_print_codes(assignment_id: int, db: Db, user: PsychologistUser, response: Response) -> PrintCodesOut:
-    assignment = await db.scalar(
-        select(Assignment).options(raiseload('*')).where(Assignment.id == assignment_id).with_for_update()
-    )
-    if assignment is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, 'Выдача не найдена', NO_STORE)
+    assignment = await get_assignment(db, user, assignment_id, lock=True)
     if assignment.guest_name_policy or not service.assignment_is_open(assignment):
         raise HTTPException(status.HTTP_409_CONFLICT, 'Личные QR-коды доступны для открытых именных выдач', NO_STORE)
 
@@ -171,7 +168,7 @@ async def issue_print_codes(assignment_id: int, db: Db, user: PsychologistUser, 
 
 @management_router.delete('/attempts/{attempt_id}/personal-access', status_code=204, summary='Отозвать личный QR-код')
 async def revoke(attempt_id: int, db: Db, user: PsychologistUser) -> Response:
-    attempt = await service.find_attempt(db, attempt_id, lock=True)
+    attempt = await find_staff_attempt(db, user, attempt_id, lock=True)
     if attempt is None or attempt.person_id is None:
         raise _unavailable()
     attempt.personal_code_hash = attempt.personal_code_seed = None

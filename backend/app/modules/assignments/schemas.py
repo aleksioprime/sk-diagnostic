@@ -124,6 +124,24 @@ class AssignmentSyncOut(AssignmentDetail):
     added: int
 
 
+class AssignmentEditorOut(BaseModel):
+    user_id: int
+    full_name: str
+
+
+class AssignmentEditorsOut(BaseModel):
+    editors_only: bool
+    can_manage: bool
+    author: AssignmentEditorOut | None
+    editors: list[AssignmentEditorOut]
+    available: list[AssignmentEditorOut]
+
+
+class AssignmentEditorsIn(BaseModel):
+    editors_only: bool
+    user_ids: list[int] = Field(max_length=100)
+
+
 class AnswerView(BaseModel):
     question_id: int
     order: int
@@ -158,3 +176,11 @@ class PsychologistOut(BaseModel):
 
 class PsychologistsIn(BaseModel):
     person_ids: list[int] = Field(max_length=100)
+
+
+class PsychologistRoleIn(BaseModel):
+    is_psychologist: bool
+
+
+class PsychologistRoleOut(PsychologistRoleIn):
+    user_id: int | None
