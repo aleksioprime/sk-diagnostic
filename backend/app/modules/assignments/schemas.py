@@ -1,7 +1,9 @@
 from datetime import date, datetime
 from typing import Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from sk_common.people.service import split_full_name
 
 from app.modules.attempts.schemas import GuestNamePolicy
 
@@ -48,16 +50,43 @@ class PersonEditOut(BaseModel):
     has_password: bool
 
 
-class AssignmentIn(BaseModel):
+class NewParticipantIn(BaseModel):
+    registration_id: UUID
+    full_name: str = Field(max_length=250)
+
+    @field_validator('full_name')
+    @classmethod
+    def check_name(cls, value: str) -> str:
+        normalized = ' '.join(value.split())
+        last_name, first_name, middle_name = split_full_name(normalized)
+        if not (last_name and first_name) or max(map(len, (last_name, first_name, middle_name))) > 100:
+            raise ValueError('Укажите фамилию и имя. Каждая часть ФИО должна быть не длиннее 100 символов')
+        return normalized
+
+
+class NamedParticipantsIn(BaseModel):
+    person_ids: list[int] = Field(default_factory=list, max_length=100)
+    new_participants: list[NewParticipantIn] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode='after')
+    def check_participant_limit(self):
+        if len(self.person_ids) + len(self.new_participants) > 100:
+            raise ValueError('За один раз можно выбрать до 100 участников')
+        if len({item.registration_id for item in self.new_participants}) != len(self.new_participants):
+            raise ValueError('Несколько новых участников имеют один идентификатор')
+        return self
+
+
+class AssignmentIn(NamedParticipantsIn):
     test_id: int
     class_id: int | None = Field(default=None, gt=0)
-    person_ids: list[int] = Field(default_factory=list, max_length=100)
     guest_name_policy: GuestNamePolicy | None = None
     title: str = Field(default='', max_length=500)
 
     @model_validator(mode='after')
     def check_recipients(self):
-        if sum((self.class_id is not None, bool(self.person_ids), self.guest_name_policy is not None)) != 1:
+        named = bool(self.person_ids or self.new_participants)
+        if sum((self.class_id is not None, named, self.guest_name_policy is not None)) != 1:
             raise ValueError('Выберите один вариант: класс, участников или выдачу по ссылке')
         return self
 
@@ -100,6 +129,10 @@ class ParticipantOut(BaseModel):
     full_name: str
     class_name: str | None
     email: str | None
+
+
+class ParticipantSuggestionOut(ParticipantOut):
+    enrolled: bool
 
 
 class AttemptRow(BaseModel):
@@ -159,8 +192,12 @@ class AttemptDetail(AttemptRow):
     answers: list[AnswerView]
 
 
-class AddStudentsIn(BaseModel):
-    person_ids: list[int] = Field(min_length=1, max_length=100)
+class AddStudentsIn(NamedParticipantsIn):
+    @model_validator(mode='after')
+    def check_recipients(self):
+        if not (self.person_ids or self.new_participants):
+            raise ValueError('Выберите участников')
+        return self
 
 
 class BirthDateIn(BaseModel):

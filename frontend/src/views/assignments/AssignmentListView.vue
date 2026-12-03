@@ -4,6 +4,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import { createAssignment, listAssignments, listClasses, listTests } from '@/api/diagnostic'
 import { errorMessage, SkeletonTable, UiBadge, UiButton, UiDialog, UiInput, UiSelect, useUrlQuery } from 'sk-ui'
 import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
+import { assignmentParticipants } from '@/utils/assignmentParticipants'
 import { formatDate } from '@/utils/format'
 
 const router = useRouter()
@@ -52,12 +53,11 @@ async function create() {
   if (saving.value) return
   formError.value = ''
   const { test_id, class_id, title, mode, guest_name_policy } = form.value
-  const person_ids = selected.value.map((person) => person.person_id)
-  if (!test_id || (mode === 'class' && !class_id) || (mode === 'people' && !person_ids.length)) {
+  if (!test_id || (mode === 'class' && !class_id) || (mode === 'people' && !selected.value.length)) {
     formError.value = !test_id ? 'Выберите методику' : mode === 'class' ? 'Выберите класс' : 'Выберите участников'
     return
   }
-  const recipients = mode === 'class' ? { class_id } : mode === 'people' ? { person_ids } : { guest_name_policy }
+  const recipients = mode === 'class' ? { class_id } : mode === 'people' ? assignmentParticipants(selected.value) : { guest_name_policy }
   saving.value = true
   try {
     const assignment = await createAssignment({ test_id, title, ...recipients })

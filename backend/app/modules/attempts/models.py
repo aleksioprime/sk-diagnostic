@@ -1,6 +1,7 @@
 """Выдачи методик классам, попытки учеников, ответы и рассчитанные результаты."""
 
 from datetime import date, datetime
+from uuid import UUID
 
 from sk_common.db import Base, IdMixin, TimestampMixin
 from sk_common.people.models import Person, StudyClass
@@ -15,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -65,6 +67,13 @@ class AssignmentEditor(Base):
     )
 
 
+class ParticipantRegistration(Base):
+    __tablename__ = 'participant_registrations'
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    person_id: Mapped[int] = mapped_column(ForeignKey('persons.id', ondelete='CASCADE'), index=True)
+
+
 class Attempt(IdMixin, TimestampMixin, Base):
     __tablename__ = 'attempts'
     __table_args__ = (
@@ -83,6 +92,7 @@ class Attempt(IdMixin, TimestampMixin, Base):
     personal_session_hash: Mapped[str | None] = mapped_column(String(64))
     personal_access_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     personal_birth_date: Mapped[date | None] = mapped_column(Date)
+    personal_gender: Mapped[str | None] = mapped_column(String(10))
     status: Mapped[str] = mapped_column(String(20), default=STATUS_ASSIGNED, server_default=STATUS_ASSIGNED)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -101,6 +111,10 @@ class Attempt(IdMixin, TimestampMixin, Base):
     @property
     def birth_date(self) -> date | None:
         return (self.personal_birth_date or self.person.birth_date) if self.person else self.guest_birth_date
+
+    @property
+    def gender(self) -> str | None:
+        return (self.personal_gender or self.person.gender) if self.person else self.guest_gender
 
     @property
     def participant_name(self) -> str:

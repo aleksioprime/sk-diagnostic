@@ -8,7 +8,7 @@ const patch = async (url, body) => (await http.patch(url, body)).data
 // Ученик
 export const myAttempts = () => get('/v1/my/attempts')
 export const myAttempt = (id) => get(`/v1/my/attempts/${id}`)
-export const startAttempt = (id, birthDate = null) => post(`/v1/my/attempts/${id}/start`, { birth_date: birthDate })
+export const startAttempt = (id, birthDate = null, gender = null) => post(`/v1/my/attempts/${id}/start`, { birth_date: birthDate, gender })
 export const saveAnswer = (id, questionId, answer) => put(`/v1/my/attempts/${id}/answers/${questionId}`, answer)
 export const submitAttempt = (id) => http.post(`/v1/my/attempts/${id}/submit`)
 export const guestAttempt = (token) => get(`/v1/public/assignments/${token}`)
@@ -18,7 +18,7 @@ export const submitGuestAttempt = (token) => http.post(`/v1/public/assignments/$
 const personalPath = (id) => `/v1/personal-attempts/${id}`
 export const personalAttempt = (id) => get(personalPath(id))
 export const redeemPersonalAttempt = (id, code) => post(`${personalPath(id)}/redeem`, { code })
-export const startPersonalAttempt = (id, birthDate) => post(`${personalPath(id)}/start`, { birth_date: birthDate })
+export const startPersonalAttempt = (id, birthDate, gender = null) => post(`${personalPath(id)}/start`, { birth_date: birthDate, gender })
 export const savePersonalAnswer = (id, questionId, answer) => put(`${personalPath(id)}/answers/${questionId}`, answer)
 export const submitPersonalAttempt = (id) => http.post(`${personalPath(id)}/submit`)
 
@@ -26,6 +26,7 @@ export const submitPersonalAttempt = (id) => http.post(`${personalPath(id)}/subm
 export const listTests = () => get('/v1/tests')
 export const listClasses = () => get('/v1/classes')
 export const listParticipants = (params, signal) => get('/v1/participants', { params, signal })
+export const suggestParticipants = (params, signal) => get('/v1/participants/suggestions', { params, signal })
 export const setBirthDate = (personId, birthDate) => put(`/v1/persons/${personId}/birth-date`, { birth_date: birthDate })
 export const listAssignments = () => get('/v1/assignments')
 export const createAssignment = (body) => post('/v1/assignments', body)
@@ -36,7 +37,7 @@ export const issuePrintCodes = (id) => post(`/v1/assignments/${id}/personal-acce
 export const updateAssignment = (id, body) => patch(`/v1/assignments/${id}`, body)
 export const deleteAssignment = (id) => http.delete(`/v1/assignments/${id}`)
 export const syncAssignment = (id) => post(`/v1/assignments/${id}/sync`)
-export const addStudents = (id, personIds) => post(`/v1/assignments/${id}/students`, { person_ids: personIds })
+export const addStudents = (id, participants) => post(`/v1/assignments/${id}/students`, participants)
 export const recalculateAssignment = (id) => post(`/v1/assignments/${id}/recalculate`)
 export const exportUrl = (id) => `/api/v1/assignments/${id}/export.xlsx`
 export const getAttempt = (id) => get(`/v1/attempts/${id}`)

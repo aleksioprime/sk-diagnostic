@@ -13,7 +13,7 @@ const links = computed(() => [
   ...(auth.isAdmin
     ? [
         { to: { name: 'admin-tests' }, label: 'Методики' },
-        { to: { name: 'admin-people' }, label: 'Люди' },
+        { to: { name: 'admin-people' }, label: 'Пользователи' },
       ]
     : []),
 ])

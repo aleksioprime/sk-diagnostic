@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, insert, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.modules.assignments import access, service
+from app.modules.assignments.participants import similar_people
 from app.modules.assignments.schemas import (
     AddStudentsIn,
     AnswerView,
@@ -31,6 +32,7 @@ from app.modules.assignments.schemas import (
     BirthDateIn,
     ClassOut,
     ParticipantOut,
+    ParticipantSuggestionOut,
     PersonEditIn,
     PersonEditOut,
     PsychologistOut,
@@ -140,14 +142,42 @@ async def list_participants(
         enrolled = select(Attempt.id).where(Attempt.assignment_id == assignment_id, Attempt.person_id == Person.id)
         query = query.where(~enrolled.exists())
     rows = await db.scalars(query.order_by(Person.last_name, Person.first_name, Person.id).offset(offset).limit(limit))
-    return [
-        ParticipantOut(
-            person_id=p.id,
-            full_name=p.full_name,
-            class_name=p.study_class.name if p.study_class else None,
-            email=p.email,
+    return [_participant(person) for person in rows.unique()]
+
+
+def _participant(person: Person) -> ParticipantOut:
+    return ParticipantOut(
+        person_id=person.id,
+        full_name=person.full_name,
+        class_name=person.study_class.name if person.study_class else None,
+        email=person.email,
+    )
+
+
+@router.get(
+    '/participants/suggestions', response_model=list[ParticipantSuggestionOut], summary='Найти похожих участников'
+)
+async def suggest_participants(
+    db: Db,
+    user: PsychologistUser,
+    q: Annotated[str, Query(max_length=250)],
+    assignment_id: Annotated[int | None, Query(gt=0)] = None,
+) -> list[ParticipantSuggestionOut]:
+    if assignment_id is not None:
+        await access.get_assignment(db, user, assignment_id)
+    people = await similar_people(db, q)
+    enrolled = set()
+    if assignment_id is not None and people:
+        enrolled = set(
+            await db.scalars(
+                select(Attempt.person_id).where(
+                    Attempt.assignment_id == assignment_id, Attempt.person_id.in_([person.id for person in people])
+                )
+            )
         )
-        for p in rows.unique()
+    return [
+        ParticipantSuggestionOut(**_participant(person).model_dump(), enrolled=person.id in enrolled)
+        for person in people
     ]
 
 
@@ -276,7 +306,7 @@ def _assignment_out(assignment: Assignment, counts) -> AssignmentOut:
 
 def _attempt_student(attempt: Attempt) -> StudentOut:
     if attempt.person:
-        return _student(attempt.person).model_copy(update={'birth_date': attempt.birth_date})
+        return _student(attempt.person).model_copy(update={'birth_date': attempt.birth_date, 'gender': attempt.gender})
     return StudentOut(
         person_id=None,
         full_name=attempt.participant_name,
@@ -455,8 +485,8 @@ async def add_students(assignment_id: int, payload: AddStudentsIn, db: Db, user:
     assignment = await access.get_assignment(db, user, assignment_id, lock=True)
     if assignment.guest_name_policy:
         raise HTTPException(status.HTTP_409_CONFLICT, 'Участники этой выдачи начинают диагностику по ссылке')
-    await service.check_participants(db, payload.person_ids)
-    await service.add_students(db, assignment, payload.person_ids)
+    participants = await service.named_participant_ids(db, user, payload)
+    await service.add_students(db, assignment, participants)
     await db.commit()
     return await _detail(db, assignment)
 

@@ -78,11 +78,11 @@ class AnswerOut(ORMModel):
 
 class StartIn(BaseModel):
     birth_date: date | None = None
+    gender: Literal['male', 'female'] | None = None
 
 
 class GuestStartIn(StartIn):
     full_name: str = Field(default='', max_length=300)
-    gender: Literal['male', 'female'] | None = None
 
 
 class MyAttemptBrief(BaseModel):
@@ -94,6 +94,7 @@ class MyAttemptBrief(BaseModel):
     submitted_at: datetime | None
     is_open: bool
     needs_birth_date: bool
+    needs_gender: bool = False
 
 
 class MyAttemptOut(MyAttemptBrief):
@@ -104,4 +105,3 @@ class MyAttemptOut(MyAttemptBrief):
 class GuestAttemptOut(MyAttemptOut):
     id: int | None
     guest_name_policy: GuestNamePolicy
-    needs_gender: bool = False

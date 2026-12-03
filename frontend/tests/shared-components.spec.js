@@ -46,6 +46,7 @@ vi.mock('@/api/diagnostic', () => ({
     { person_id: 8, full_name: 'Иванова Анна', class_name: '5А' },
     { person_id: 9, full_name: 'Иванов Пётр', class_name: '5А' },
   ]),
+  suggestParticipants: vi.fn(async () => []),
   exportUrl: (id) => `/api/v1/assignments/${id}/export.xlsx`,
 }))
 
@@ -112,6 +113,43 @@ describe('выдача методики', () => {
     wrapper.unmount()
   })
 
+  it('выбирает похожую запись вместо создания персоны', async () => {
+    api.listTests.mockResolvedValueOnce([{ id: 3, title: 'Мотивация' }])
+    api.suggestParticipants.mockResolvedValueOnce([{ person_id: 8, full_name: 'Иванова Анна', enrolled: false }])
+    const { wrapper, dialog } = await openForm()
+    await dialog.get('[value="people"]').setValue(true)
+    await dialog.findAll('button').find((button) => button.text() === 'Новая персона').trigger('click')
+    const nested = new DOMWrapper([...document.querySelectorAll('dialog[open]')].at(-1))
+    await nested.get('input').setValue('Иванова Ана')
+    const match = '[aria-label="Выбрать: Иванова Анна"]'
+    await vi.waitFor(() => expect(nested.find(match).exists()).toBe(true))
+    await nested.get(match).trigger('click')
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.createAssignment).toHaveBeenCalledWith({ test_id: 3, person_ids: [8], title: '' })
+    wrapper.unmount()
+  })
+
+  it('отправляет новую персону вместе с именной выдачей', async () => {
+    api.listTests.mockResolvedValueOnce([{ id: 3, title: 'Мотивация' }])
+    const { wrapper, dialog } = await openForm()
+    await dialog.get('[value="people"]').setValue(true)
+    await dialog.findAll('button').find((button) => button.text() === 'Новая персона').trigger('click')
+    const nested = new DOMWrapper([...document.querySelectorAll('dialog[open]')].at(-1))
+    await nested.get('input').setValue('Миронова Анна')
+    await vi.waitFor(() => expect(nested.get('button[type="submit"]').element.disabled).toBe(false))
+    await nested.get('form').trigger('submit')
+    expect(dialog.text()).toContain('Выбрано: 1')
+    expect(api.createAssignment).not.toHaveBeenCalled()
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.createAssignment).toHaveBeenCalledWith({
+      test_id: 3, person_ids: [], title: '',
+      new_participants: [{ full_name: 'Миронова Анна', registration_id: expect.any(String) }],
+    })
+    wrapper.unmount()
+  })
+
   it('создаёт выдачу по ссылке с необязательным ФИО', async () => {
     api.listTests.mockResolvedValueOnce([{ id: 3, title: 'Мотивация' }])
     const { wrapper, dialog } = await openForm()
@@ -128,6 +166,24 @@ describe('состав класса в выдаче', () => {
   afterEach(() => vi.clearAllMocks())
 
   const assignment = { id: 7, title: 'Выдача', class_id: 1, is_active: true, attempts: [], total: 0, submitted: 0 }
+
+  it('объясняет психологу, кто управляет доступом к выдаче без автора', async () => {
+    api.getAssignment.mockResolvedValueOnce(assignment)
+    api.getAssignmentEditors.mockResolvedValueOnce({
+      can_manage: false, editors_only: false, author: null, editors: [], available: [],
+    })
+    const wrapper = mount(AssignmentView, { props: { id: '7' }, attachTo: document.body })
+    await flushPromises()
+    const menu = await openActions(wrapper)
+    await menu.findAll('[role="menuitem"]').find((item) => item.text() === 'Редакторы выдачи').trigger('click')
+    await flushPromises()
+    const dialog = openDialog()
+    expect(dialog.text()).toContain('У этой выдачи не указан автор. Список редакторов меняет администратор.')
+    expect(dialog.text()).toContain('Выдачу видят все психологи.')
+    expect(dialog.find('[role="switch"]').exists()).toBe(false)
+    expect(dialog.find('button[type="submit"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
 
   it('ограничивает доступ к выдаче выбранными психологами из меню действий', async () => {
     api.getAssignment.mockResolvedValueOnce(assignment)
@@ -332,7 +388,7 @@ describe('состав класса в выдаче', () => {
     await checkboxes[1].setValue(true)
     await dialog.get('form').trigger('submit')
     await flushPromises()
-    expect(api.addStudents).toHaveBeenCalledWith('7', [8, 9])
+    expect(api.addStudents).toHaveBeenCalledWith('7', { person_ids: [8, 9] })
     expect(wrapper.get('[role="status"]').text()).toBe('Добавлено участников: 2')
     wrapper.unmount()
   })

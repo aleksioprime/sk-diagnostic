@@ -17,7 +17,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.assignments.schemas import AssignmentIn
+from app.modules.assignments.participants import register_people
+from app.modules.assignments.schemas import AssignmentIn, NamedParticipantsIn
 from app.modules.attempts.models import Assignment, Attempt
 from app.modules.attempts.service import has_scoring
 from app.modules.tests.models import Test
@@ -50,7 +51,6 @@ async def create_assignment(db: AsyncSession, user: User, payload: AssignmentIn)
     if not has_scoring(test):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, 'У методики нет расчёта: результаты учеников не посчитаются')
     study_class = None
-    participants = payload.person_ids
     default_title = test.title
     if payload.class_id is not None:
         study_class = await db.get(StudyClass, payload.class_id)
@@ -58,8 +58,8 @@ async def create_assignment(db: AsyncSession, user: User, payload: AssignmentIn)
             raise not_found('Класс не найден')
         participants = await class_student_ids(db, study_class.id)
         default_title = f'{test.title} - {study_class.name}'
-    elif participants:
-        await check_participants(db, participants)
+    else:
+        participants = await named_participant_ids(db, user, payload)
     assignment = Assignment(
         test=test,
         study_class=study_class,
@@ -79,6 +79,13 @@ async def check_participants(db: AsyncSession, person_ids: list[int]) -> None:
     found = set(await db.scalars(select(Person.id).where(Person.id.in_(person_ids), Person.is_active.is_(True))))
     if found != set(person_ids):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Участник не найден или отключён')
+
+
+async def named_participant_ids(db: AsyncSession, user: User, payload: NamedParticipantsIn) -> list[int]:
+    ids = payload.person_ids + await register_people(db, payload.new_participants, user.id)
+    if ids:
+        await check_participants(db, ids)
+    return ids
 
 
 async def add_students(db: AsyncSession, assignment: Assignment, person_ids: list[int]) -> int:

@@ -1,12 +1,12 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { errorMessage, SkeletonTable, UiBadge, UiButton, UiCard, UiInput, UiSelect, UiSwitch, UiTable, useUrlQuery } from 'sk-ui'
+import { errorMessage, SkeletonTable, UiBadge, UiButton, UiCard, UiDialog, UiInput, UiSelect, UiSwitch, UiTable, useUrlQuery } from 'sk-ui'
 import {
   createUser, fetchPersons, fetchPsychologists, fetchSyncRuns, fetchUsers, setPersonAdmin, setPsychologist, startSync,
   updateUser,
 } from '@/api/people'
 import { updatePerson } from '@/api/diagnostic'
-import PersonEditCard from '@/components/PersonEditCard.vue'
+import PersonEditDialog from '@/components/PersonEditDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useListPage } from '@/utils/useListPage'
 
@@ -32,14 +32,16 @@ const personColumns = [
   { key: 'kind', label: 'Тип' },
   { key: 'group', label: 'Класс или подразделение' },
   { key: 'email', label: 'Email' },
-  { key: 'roles', label: 'Роли', fullWidth: true, mobileLabel: false },
+  { key: 'admin', label: 'Администратор' },
+  { key: 'psychologist', label: 'Психолог' },
 ]
 const userColumns = [
   { key: 'email', label: 'Email', primary: true },
   { key: 'person', label: 'Персона' },
+  { key: 'group', label: 'Класс или подразделение' },
   { key: 'last_login', label: 'Последний вход' },
-  { key: 'roles', label: 'Роли', fullWidth: true, mobileLabel: false },
-  { key: 'password', label: 'Пароль' },
+  { key: 'admin', label: 'Администратор' },
+  { key: 'psychologist', label: 'Психолог' },
   { key: 'access', label: 'Доступ' },
 ]
 const { route, setQuery } = useUrlQuery()
@@ -177,69 +179,86 @@ async function changePsychologist(group, row, enabled) {
   }
 }
 
-const newUser = ref({ email: '', full_name: '', password: '', is_employee: true, is_student: false, is_superuser: false })
+const userOpen = ref(false)
+const editingUser = ref(null)
+const userForm = ref({})
+const savingUser = ref(false)
+const userError = ref('')
+const notice = ref('')
+const editing = ref(null)
 const newUserRole = computed({
-  get: () => newUser.value.is_employee ? 'employee' : newUser.value.is_student ? 'student' : 'external',
+  get: () => userForm.value.is_employee ? 'employee' : userForm.value.is_student ? 'student' : 'external',
   set: (value) => {
-    newUser.value.is_employee = value === 'employee'
-    newUser.value.is_student = value === 'student'
+    userForm.value.is_employee = value === 'employee'
+    userForm.value.is_student = value === 'student'
   },
 })
-const creating = ref(false)
-const notice = ref('')
-const passwordFor = ref(null)
-// Редактируется человек не из SkolStream: id персоны
-const editing = ref(null)
 
 async function personSaved(person) {
   notice.value = `Сохранено: ${[person.last_name, person.first_name].filter(Boolean).join(' ') || person.email}`
   editing.value = null
   await load()
 }
-const newPassword = ref('')
+const canEditName = computed(() => !editingUser.value?.person || editingUser.value.person.is_external)
 
-async function create() {
-  error.value = ''
-  notice.value = ''
-  // Ученик не из SkolStream входит только по паролю: без него он не попадёт в сервис
-  if (newUser.value.is_student && !newUser.value.password) {
-    error.value = 'Задайте пароль: ученик не из SkolStream входит только по нему'
-    return
+function openUser(user = null) {
+  editingUser.value = user
+  userForm.value = {
+    email: user?.email ?? '',
+    full_name: user?.person?.full_name ?? '',
+    password: '',
+    is_employee: user ? !!user.person?.is_employee : true,
+    is_superuser: false,
+    is_student: false,
+    is_active: user?.is_active ?? true,
   }
-  creating.value = true
+  userError.value = ''
+  notice.value = ''
+  userOpen.value = true
+}
+
+async function saveUser() {
+  if (savingUser.value) return
+  userError.value = ''
+  savingUser.value = true
+  const { email, full_name, password, is_employee, is_superuser, is_active } = userForm.value
+  const user = editingUser.value
   try {
-    const { is_student: isStudent, ...fields } = newUser.value
-    const user = await createUser({ ...fields, password: fields.password || null })
-    if (isStudent && user.person) await updatePerson(user.person.id, { is_student: true })
-    notice.value = `Создан ${user.email}${user.has_password ? ': можно входить по паролю' : ''}`
-    newUser.value = { email: '', full_name: '', password: '', is_employee: true, is_student: false, is_superuser: false }
+    if (user) {
+      const changes = {}
+      if (canEditName.value && full_name.trim() !== (user.person?.full_name ?? '')) changes.full_name = full_name.trim()
+      if (is_employee !== !!user.person?.is_employee) changes.is_employee = is_employee
+      if (is_active !== user.is_active && user.id !== auth.user?.id) changes.is_active = is_active
+      if (password) changes.password = password
+      if (Object.keys(changes).length) Object.assign(user, await updateUser(user.id, changes))
+      notice.value = `Сохранено: ${user.email}`
+      userOpen.value = false
+      return
+    }
+
+    if (userForm.value.is_student && !password) {
+      userError.value = 'Задайте пароль: ученик не из SkolStream входит только по нему'
+      return
+    }
+    const created = await createUser({ email, full_name, password: password || null, is_employee, is_superuser })
+    if (userForm.value.is_student && created.person) await updatePerson(created.person.id, { is_student: true })
+    notice.value = `Создан ${created.email}${created.has_password ? ': можно входить по паролю' : ''}`
+    userOpen.value = false
     if (tab.value === 'users') await load()
     else await setQuery({ tab: 'users', kind: undefined, page: undefined })
   } catch (e) {
-    error.value = errorMessage(e)
+    userError.value = errorMessage(e)
   } finally {
-    creating.value = false
+    savingUser.value = false
   }
 }
 
-async function setPassword(user) {
-  updatingUsers.value.add(user.id)
-  error.value = ''
-  notice.value = ''
-  try {
-    Object.assign(user, await updateUser(user.id, { password: newPassword.value }))
-    notice.value = `Пароль для ${user.email} задан. Передайте его лично.`
-    passwordFor.value = null
-    newPassword.value = ''
-  } catch (e) {
-    error.value = errorMessage(e)
-  } finally {
-    updatingUsers.value.delete(user.id)
-  }
+function groupName(person) {
+  return person?.study_class?.name || person?.departments?.map((item) => item.name).join(', ') || person?.organization || '-'
 }
 
 function formatDate(value) {
-  return value ? new Date(value).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '—'
+  return value ? new Date(value).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '-'
 }
 
 onMounted(loadSync)
@@ -247,12 +266,13 @@ onMounted(loadRoles)
 </script>
 
 <template>
-  <div class="grid gap-6">
+  <div class="grid min-w-0 gap-5">
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-bold">Люди</h1>
+        <h1 class="text-2xl font-bold">Пользователи</h1>
         <p class="mt-1 text-ink-muted">Ученики и сотрудники приходят из SkolStream, внешние участники регистрируются сами.</p>
       </div>
+      <UiButton variant="primary" @click="openUser()">Создать пользователя</UiButton>
     </div>
 
     <UiCard>
@@ -276,32 +296,47 @@ onMounted(loadRoles)
       </ul>
     </UiCard>
 
-    <UiCard>
-      <template #title>Новый пользователь</template>
-      <form class="grid items-start gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="create">
-        <UiInput v-model="newUser.email" label="Email" type="email" required />
-        <UiInput v-model="newUser.full_name" label="ФИО" />
-        <UiInput v-model="newUser.password" :label="newUser.is_student ? 'Пароль' : 'Пароль (необязательно)'" type="text" minlength="8" :required="newUser.is_student" autocomplete="off" />
-        <div class="grid min-w-0 gap-1.5">
-          <span id="new-user-role" class="font-medium">Тип пользователя</span>
-          <UiSelect v-model="newUserRole" aria-labelledby="new-user-role" class="w-full">
-            <option value="employee">Сотрудник</option>
-            <option value="student">Ученик</option>
-            <option value="external">Внешний участник</option>
-          </UiSelect>
-        </div>
-        <div class="flex flex-wrap items-center justify-between gap-3 sm:col-span-2 lg:col-span-4">
-          <UiSwitch v-model="newUser.is_superuser" label="Администратор" />
-          <UiButton type="submit" variant="primary" :loading="creating">Создать</UiButton>
+    <UiDialog v-model:open="userOpen" :title="editingUser ? 'Редактировать пользователя' : 'Новый пользователь'" :busy="savingUser">
+      <form data-people-dialog class="grid gap-4" @submit.prevent="saveUser">
+        <fieldset :disabled="savingUser" class="grid min-w-0 items-start gap-3 sm:grid-cols-2">
+          <UiInput v-model="userForm.email" label="Email" type="email" required :readonly="!!editingUser" />
+          <UiInput v-model="userForm.full_name" label="ФИО" maxlength="300" :readonly="!canEditName" :required="canEditName && !!editingUser?.person?.full_name" />
+          <UiInput
+            v-model="userForm.password"
+            :label="editingUser ? 'Новый пароль' : 'Пароль'"
+            :required="!editingUser && userForm.is_student"
+            type="text"
+            minlength="8"
+            maxlength="200"
+            autocomplete="off"
+            :hint="editingUser ? 'Оставьте пустым, чтобы сохранить текущий пароль.' : userForm.is_student ? 'Ученик входит с этим паролем.' : 'Необязательное поле.'"
+          />
+          <div v-if="!editingUser" class="grid gap-1.5">
+            <span id="new-user-role" class="font-medium">Тип пользователя</span>
+            <UiSelect v-model="newUserRole" aria-labelledby="new-user-role" class="w-full">
+              <option value="employee">Сотрудник</option>
+              <option value="student">Ученик</option>
+              <option value="external">Внешний участник</option>
+            </UiSelect>
+          </div>
+          <div class="flex flex-wrap gap-x-4 sm:col-span-2">
+            <UiSwitch v-if="editingUser" v-model="userForm.is_employee" label="Сотрудник" />
+            <UiSwitch v-if="!editingUser" v-model="userForm.is_superuser" label="Администратор" />
+            <UiSwitch v-else v-model="userForm.is_active" label="Доступ к сервису" :disabled="editingUser.id === auth.user?.id" />
+          </div>
+        </fieldset>
+        <p v-if="userError" role="alert" class="text-sm text-red-700">{{ userError }}</p>
+        <div class="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
+          <UiButton variant="ghost" :disabled="savingUser" @click="userOpen = false">Отмена</UiButton>
+          <UiButton type="submit" variant="primary" :loading="savingUser">{{ editingUser ? 'Сохранить' : 'Создать' }}</UiButton>
         </div>
       </form>
-      <p class="mt-3 text-sm text-ink-muted">Пароль нужен, пока не настроена отправка писем. Ученика не из SkolStream психолог добавляет в выдачу поиском. Такой ученик входит по паролю. Данные внешних людей меняются по клику на имя в списке.</p>
-    </UiCard>
+    </UiDialog>
 
     <p v-if="notice" role="status" class="rounded-control bg-green-100 px-4 py-3 text-green-800">{{ notice }}</p>
 
     <div class="flex flex-wrap items-center gap-3">
-      <div class="flex flex-wrap gap-1" role="group" aria-label="Список людей">
+      <div class="flex flex-wrap gap-1" role="group" aria-label="Список пользователей">
         <UiButton
           v-for="item in [{ id: 'persons', label: 'Персоны' }, { id: 'users', label: 'Учётные записи' }]"
           :key="item.id"
@@ -326,19 +361,19 @@ onMounted(loadRoles)
       <UiButton size="sm" @click="loadRoles">Повторить</UiButton>
     </div>
 
-    <PersonEditCard v-if="editing" :key="editing" :person-id="editing" @saved="personSaved" @cancel="editing = null" />
+    <PersonEditDialog v-if="editing" :key="editing" :person-id="editing" @saved="personSaved" @cancel="editing = null" />
 
-    <div :aria-busy="loading">
+    <div class="people-tables min-w-0" :aria-busy="loading">
       <SkeletonTable v-if="loading && !page.items.length" :rows="6" :columns="5" />
       <p v-else-if="!page.items.length" class="rounded-card border border-line bg-surface px-4 py-8 text-center text-ink-muted">
         {{ search || kind ? 'Никого не нашли. Измените фильтры.' : 'Пока пусто. Запустите синхронизацию со SkolStream.' }}
       </p>
       <UiTable v-else-if="tab === 'persons'" label="Персоны" :columns="personColumns" :rows="page.items">
         <template #cell-name="{ row: person }">
-          <button v-if="person.is_external" type="button" class="text-left font-medium text-brand-700 hover:underline" title="Изменить данные" @click="editing = person.id">
-            {{ person.full_name || person.email || 'Без имени' }}
+          <button v-if="person.is_external" type="button" class="rounded-control text-start font-medium text-brand-700 wrap-anywhere hover:underline" :title="person.full_name" @click="editing = person.id">
+            <span class="md:line-clamp-2">{{ person.full_name || person.email || 'Без имени' }}</span>
           </button>
-          <span v-else class="font-medium">{{ person.full_name || '-' }}</span>
+          <span v-else class="font-medium md:line-clamp-2" :title="person.full_name">{{ person.full_name || '-' }}</span>
         </template>
         <template #cell-kind="{ row: person }">
           <div class="flex flex-wrap gap-1">
@@ -349,82 +384,71 @@ onMounted(loadRoles)
           </div>
         </template>
         <template #cell-group="{ row: person }">
-          {{ person.study_class?.name || person.departments.map((d) => d.name).join(', ') || person.organization || '-' }}
+          <span class="md:line-clamp-2" :title="groupName(person)">{{ groupName(person) }}</span>
         </template>
         <template #cell-email="{ row: person }">{{ person.email || '-' }}</template>
-        <template #cell-roles="{ row: person }">
-          <div class="flex flex-wrap gap-x-4 md:grid md:justify-items-start">
-            <UiSwitch
-              :model-value="person.is_superuser"
-              label="Администратор"
-              :disabled="!!personAdminLocked(person)"
-              :loading="updatingPersons.has(person.id)"
-              :title="personAdminLocked(person) || 'Права администратора сервиса'"
-              class="whitespace-nowrap"
-              @update:model-value="togglePersonAdmin(person, $event)"
-            />
-            <UiSwitch
-              :model-value="psychologistIds?.has(person.user_id) ?? false"
-              label="Психолог"
-              :disabled="!!psychologistLocked(person.user_id, person)"
-              :loading="updatingPersons.has(person.id)"
-              :title="psychologistLocked(person.user_id, person) || 'Создание выдач и доступ к назначенным диагностикам'"
-              class="whitespace-nowrap"
-              @update:model-value="changePsychologist('persons', person, $event)"
-            />
-          </div>
+        <template #cell-admin="{ row: person }">
+          <UiSwitch
+            :model-value="person.is_superuser"
+            :label="`Администратор: ${person.full_name || person.email || 'пользователь'}`"
+            :disabled="!!personAdminLocked(person)"
+            :loading="updatingPersons.has(person.id)"
+            :title="personAdminLocked(person) || 'Права администратора сервиса'"
+            class="people-role"
+            @update:model-value="togglePersonAdmin(person, $event)"
+          />
+        </template>
+        <template #cell-psychologist="{ row: person }">
+          <UiSwitch
+            :model-value="psychologistIds?.has(person.user_id) ?? false"
+            :label="`Психолог: ${person.full_name || person.email || 'пользователь'}`"
+            :disabled="!!psychologistLocked(person.user_id, person)"
+            :loading="updatingPersons.has(person.id)"
+            :title="psychologistLocked(person.user_id, person) || 'Создание выдач и доступ к диагностикам'"
+            class="people-role"
+            @update:model-value="changePsychologist('persons', person, $event)"
+          />
         </template>
       </UiTable>
       <UiTable v-else label="Учётные записи" :columns="userColumns" :rows="page.items">
         <template #cell-email="{ row: user }">
-          <button v-if="user.person?.is_external" type="button" class="text-left font-medium text-brand-700 hover:underline" title="Изменить данные" @click="editing = user.person.id">
+          <button type="button" class="rounded-control text-start font-medium text-brand-700 wrap-anywhere hover:underline" :aria-label="`Редактировать пользователя: ${user.email}`" @click="openUser(user)">
             {{ user.email }}
           </button>
-          <span v-else class="font-medium">{{ user.email }}</span>
         </template>
-        <template #cell-person="{ row: user }">{{ user.person?.full_name || '-' }}</template>
+        <template #cell-person="{ row: user }">
+          <button v-if="user.person?.is_external" type="button" class="rounded-control text-start font-medium text-brand-700 wrap-anywhere hover:underline" :title="user.person.full_name" @click="editing = user.person.id">
+            <span class="md:line-clamp-2">{{ user.person.full_name || 'Изменить данные' }}</span>
+          </button>
+          <span v-else class="md:line-clamp-2" :title="user.person?.full_name">{{ user.person?.full_name || '-' }}</span>
+        </template>
+        <template #cell-group="{ row: user }">
+          <span class="md:line-clamp-2" :title="groupName(user.person)">{{ groupName(user.person) }}</span>
+        </template>
         <template #cell-last_login="{ row: user }">{{ formatDate(user.last_login_at) }}</template>
-        <template #cell-roles="{ row: user }">
-          <div class="flex flex-wrap gap-x-4 md:grid md:justify-items-start">
-            <UiSwitch
-              :model-value="!!user.person?.is_employee"
-              label="Сотрудник"
-              :loading="updatingUsers.has(user.id)"
-              class="whitespace-nowrap"
-              @update:model-value="changeUser(user, 'is_employee', $event)"
-            />
-            <UiSwitch
-              :model-value="user.is_superuser"
-              label="Администратор"
-              :disabled="user.id === auth.user?.id"
-              :loading="updatingUsers.has(user.id)"
-              class="whitespace-nowrap"
-              @update:model-value="changeUser(user, 'is_superuser', $event)"
-            />
-            <UiSwitch
-              :model-value="psychologistIds?.has(user.id) ?? false"
-              label="Психолог"
-              :disabled="!!psychologistLocked(user.id, user.person, user.is_active)"
-              :loading="updatingUsers.has(user.id)"
-              :title="psychologistLocked(user.id, user.person, user.is_active) || 'Создание выдач и доступ к назначенным диагностикам'"
-              class="whitespace-nowrap"
-              @update:model-value="changePsychologist('users', user, $event)"
-            />
-          </div>
+        <template #cell-admin="{ row: user }">
+          <UiSwitch
+            :model-value="user.is_superuser"
+            :label="`Администратор: ${user.email}`"
+            :disabled="user.id === auth.user?.id"
+            :loading="updatingUsers.has(user.id)"
+            class="people-role"
+            @update:model-value="changeUser(user, 'is_superuser', $event)"
+          />
         </template>
-        <template #cell-password="{ row: user }">
-          <form v-if="passwordFor === user.id" class="grid gap-1" @submit.prevent="setPassword(user)">
-            <UiInput v-model="newPassword" minlength="8" required autocomplete="off" aria-label="Новый пароль" :disabled="updatingUsers.has(user.id)" />
-            <UiButton size="sm" type="submit" class="justify-self-start" :loading="updatingUsers.has(user.id)">OK</UiButton>
-          </form>
-          <UiButton v-else size="sm" variant="ghost" class="whitespace-nowrap" @click="(passwordFor = user.id), (newPassword = '')">
-            {{ user.has_password ? 'Сменить' : 'Задать' }}
-          </UiButton>
+        <template #cell-psychologist="{ row: user }">
+          <UiSwitch
+            :model-value="psychologistIds?.has(user.id) ?? false"
+            :label="`Психолог: ${user.email}`"
+            :disabled="!!psychologistLocked(user.id, user.person, user.is_active)"
+            :loading="updatingUsers.has(user.id)"
+            :title="psychologistLocked(user.id, user.person, user.is_active) || 'Создание выдач и доступ к диагностикам'"
+            class="people-role"
+            @update:model-value="changePsychologist('users', user, $event)"
+          />
         </template>
         <template #cell-access="{ row: user }">
-          <UiButton size="sm" variant="ghost" class="whitespace-nowrap" :disabled="user.id === auth.user?.id || updatingUsers.has(user.id)" @click="changeUser(user, 'is_active', !user.is_active)">
-            {{ user.is_active ? 'Отключить' : 'Включить' }}
-          </UiButton>
+          <UiBadge :tone="user.is_active ? 'success' : 'neutral'">{{ user.is_active ? 'Включён' : 'Отключён' }}</UiBadge>
         </template>
       </UiTable>
     </div>
@@ -436,3 +460,47 @@ onMounted(loadRoles)
     </div>
   </div>
 </template>
+
+<style scoped>
+.people-tables :deep(.people-role) {
+  min-height: 2rem;
+  gap: 0;
+}
+.people-tables :deep(.people-role > span:last-child) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (min-width: 48rem) {
+  .people-tables :deep(th),
+  .people-tables :deep(td) {
+    padding: 0.625rem 0.625rem;
+  }
+  .people-tables :deep(table[aria-label="Персоны"] th:first-child),
+  .people-tables :deep(table[aria-label="Учётные записи"] th:nth-child(2)) {
+    width: clamp(7rem, 16vw, 12rem);
+  }
+  .people-tables :deep(th:nth-child(3)) {
+    width: clamp(5rem, 11vw, 8rem);
+  }
+  .people-tables :deep(th:nth-child(3)),
+  .people-tables :deep(td:nth-child(3)) {
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(dialog[data-ui-dialog][open]:has([data-people-dialog])) {
+    animation: people-dialog-in 160ms ease-out;
+  }
+  :global(dialog[data-ui-dialog][open]:has([data-people-dialog])::backdrop) {
+    animation: people-dialog-in 160ms ease-out;
+  }
+}
+@keyframes people-dialog-in {
+  from { opacity: 0; }
+}
+</style>

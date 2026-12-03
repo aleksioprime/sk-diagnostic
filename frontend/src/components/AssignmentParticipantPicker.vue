@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { errorMessage, UiButton, UiDisclosure, UiDisclosureButton, UiDisclosurePanel, UiInput, UiScrollList, UiSelect } from 'sk-ui'
 import { listClasses, listParticipants } from '@/api/diagnostic'
+import NewAssignmentParticipantDialog from '@/components/NewAssignmentParticipantDialog.vue'
 
 const props = defineProps({
   assignmentId: { type: Number, default: null },
@@ -20,9 +21,10 @@ const matches = ref([])
 const loading = ref(false)
 const error = ref('')
 const hasMore = ref(true)
-const selectedIds = computed(() => new Set(selected.value.map((person) => person.person_id)))
+const selectedIds = computed(() => new Set(selected.value.filter((person) => person.person_id).map((person) => person.person_id)))
 const limitReached = computed(() => selected.value.length >= 100)
 const selectedOpen = ref(false)
+const newOpen = ref(false)
 
 let activeRequest
 
@@ -92,8 +94,14 @@ function toggle(person, checked) {
 }
 
 function remove(id) {
-  selected.value = selected.value.filter((person) => person.person_id !== id)
+  selected.value = selected.value.filter((person) => (person.person_id ?? person.registration_id) !== id)
   if (!selected.value.length) selectedOpen.value = false
+}
+
+function chooseParticipant(person) {
+  if (limitReached.value) return
+  if (person.registration_id) selected.value = [...selected.value, person]
+  else toggle(person, true)
 }
 </script>
 
@@ -146,21 +154,33 @@ function remove(id) {
       </div>
       <p v-else-if="!matches.length" class="px-3 py-2 text-sm text-ink-muted">Подходящих участников нет.</p>
     </UiScrollList>
-    <div>
+    <div class="flex flex-wrap items-start justify-between gap-2">
       <UiDisclosure v-model:open="selectedOpen">
         <UiDisclosureButton :disabled="!selected.length">
           <span aria-live="polite">Выбрано: {{ selected.length }}</span>
         </UiDisclosureButton>
         <UiDisclosurePanel>
           <ul v-if="selected.length" class="max-h-28 divide-y divide-line overflow-y-auto rounded-control border border-line text-sm">
-            <li v-for="person in selected" :key="person.person_id" class="flex min-w-0 items-center justify-between gap-2 px-2">
-              <span class="min-w-0 wrap-anywhere">{{ person.full_name || 'Без имени' }}</span>
-              <UiButton size="sm" variant="ghost" class="shrink-0 px-2!" :disabled="disabled" :aria-label="`Убрать ${person.full_name} из выбранных`" @click="remove(person.person_id)">×</UiButton>
+            <li v-for="person in selected" :key="person.person_id ?? person.registration_id" class="flex min-w-0 items-center justify-between gap-2 px-2">
+              <span class="min-w-0 wrap-anywhere">
+                {{ person.full_name || 'Без имени' }}
+                <span v-if="person.registration_id" class="text-xs text-ink-muted">Новая персона</span>
+              </span>
+              <UiButton size="sm" variant="ghost" class="shrink-0 px-2!" :disabled="disabled" :aria-label="`Убрать ${person.full_name} из выбранных`" @click="remove(person.person_id ?? person.registration_id)">×</UiButton>
             </li>
           </ul>
         </UiDisclosurePanel>
       </UiDisclosure>
+      <UiButton size="sm" :disabled="disabled || limitReached" @click="newOpen = true">Новая персона</UiButton>
     </div>
+    <NewAssignmentParticipantDialog
+      v-if="newOpen"
+      v-model:open="newOpen"
+      :assignment-id="assignmentId"
+      :initial-name="query"
+      :selected-ids="selectedIds"
+      @select="chooseParticipant"
+    />
     <p v-if="limitReached" role="status" class="text-sm text-ink-muted">За один раз можно выбрать до 100 участников.</p>
   </div>
 </template>
