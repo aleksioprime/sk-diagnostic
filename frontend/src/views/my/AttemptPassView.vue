@@ -42,7 +42,7 @@ const questions = computed(() => attempt.value?.questions || [])
 const question = computed(() => questions.value[index.value])
 const isLast = computed(() => index.value === questions.value.length - 1)
 const guestNamePolicy = computed(() => attempt.value?.id === null ? attempt.value.guest_name_policy : 'hidden')
-const askGender = computed(() => attempt.value?.id === null && attempt.value.needs_gender)
+const askGender = computed(() => !!attempt.value?.needs_gender)
 
 const answered = (q) => isAnswered(q, answers.value[q.id])
 
@@ -91,7 +91,7 @@ async function unlock() {
   } finally {
     busy.value = false
   }
-  if (stage.value === 'intro' && !attempt.value.needs_birth_date) await begin()
+  if (stage.value === 'intro' && !attempt.value.needs_birth_date && !askGender.value) await begin()
 }
 
 async function begin() {
@@ -109,9 +109,9 @@ async function begin() {
   try {
     const date = birthDate.value || null
     let data
-    if (props.personal) data = await startPersonalAttempt(props.id, date)
+    if (props.personal) data = await startPersonalAttempt(props.id, date, gender.value || null)
     else if (props.token) data = await startGuestAttempt(props.token, { full_name: fullName.value, birth_date: date, gender: gender.value || null })
-    else data = await startAttempt(props.id, date)
+    else data = await startAttempt(props.id, date, gender.value || null)
     apply(data)
     const firstOpen = questions.value.findIndex((q) => !answered(q))
     index.value = firstOpen === -1 ? Math.max(0, questions.value.length - 1) : firstOpen
@@ -220,10 +220,10 @@ async function finish() {
               type="date" required hint="Нужна, чтобы сравнить ответы с нормами для вашего возраста."
             />
             <div v-if="askGender" class="grid max-w-xs gap-1.5 text-sm">
-              <span id="guest-gender-label" class="font-medium">Пол</span>
+              <span id="attempt-gender-label" class="font-medium">Пол</span>
               <UiSelect
                 v-model="gender" :invalid="error === 'Укажите пол'" :disabled="busy"
-                aria-labelledby="guest-gender-label" aria-required="true" class="w-full" @update:model-value="error = ''"
+                aria-labelledby="attempt-gender-label" aria-required="true" class="w-full" @update:model-value="error = ''"
               >
                 <option value="" disabled>Выберите</option>
                 <option value="female">Женский</option>

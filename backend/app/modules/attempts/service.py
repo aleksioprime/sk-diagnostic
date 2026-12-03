@@ -38,6 +38,10 @@ def needs_birth_date(test: Test) -> bool:
     return test.needs_birth_date
 
 
+def needs_gender(test: Test) -> bool:
+    return test.code == 'motivation_learning'
+
+
 # --- Ученик ---------------------------------------------------------------------------------
 
 
@@ -78,7 +82,9 @@ def _check_open(attempt: Attempt) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, 'Ответы уже отправлены')
 
 
-async def start(db: AsyncSession, attempt: Attempt, birth_date: date | None, *, personal: bool = False) -> None:
+async def start(
+    db: AsyncSession, attempt: Attempt, birth_date: date | None, *, gender: str | None = None, personal: bool = False
+) -> None:
     _check_open(attempt)
     test = attempt.assignment.test
     if needs_birth_date(test) and attempt.birth_date is None:
@@ -92,6 +98,13 @@ async def start(db: AsyncSession, attempt: Attempt, birth_date: date | None, *, 
             attempt.person.birth_date = birth_date
         else:
             attempt.guest_birth_date = birth_date
+    if needs_gender(test) and attempt.gender is None:
+        if gender is None:
+            raise _bad('Укажите пол: он нужен для расчёта результата')
+        if attempt.person_id is None:
+            attempt.guest_gender = gender
+        else:
+            attempt.personal_gender = gender
     if attempt.status == STATUS_ASSIGNED:
         attempt.status = STATUS_IN_PROGRESS
         attempt.started_at = now_utc()

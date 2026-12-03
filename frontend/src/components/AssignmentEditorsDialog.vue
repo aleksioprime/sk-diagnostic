@@ -64,12 +64,16 @@ onMounted(load)
         v-if="settings.can_manage"
         v-model="restricted"
         label="Ограничить доступ к выдаче"
-        hint="Доступ останется у администратора, автора и выбранных психологов."
+        :hint="settings.author ? 'Доступ сохранят администраторы, автор и выбранные психологи.' : 'Доступ сохранят администраторы и выбранные психологи.'"
         :disabled="saving"
       />
+      <p v-if="!settings.can_manage" class="text-sm text-ink-muted">
+        {{ settings.author
+          ? 'Список редакторов меняет автор выдачи или администратор.'
+          : 'У этой выдачи не указан автор. Список редакторов меняет администратор.' }}
+      </p>
       <p v-if="!restricted" class="text-sm text-ink-muted">Выдачу видят все психологи.</p>
       <template v-else>
-        <p v-if="!settings.can_manage" class="text-sm text-ink-muted">Список редакторов меняет автор выдачи или администратор.</p>
         <UiScrollList v-if="settings.author || people.length" label="Редакторы" class="max-h-[min(18rem,45dvh)]">
           <ul class="divide-y divide-line">
             <li v-if="settings.author" class="wrap-anywhere px-3 py-2 text-sm">

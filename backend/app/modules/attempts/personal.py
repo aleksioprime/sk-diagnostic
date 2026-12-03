@@ -246,7 +246,7 @@ async def get_personal_attempt(attempt_id: int, request: Request, response: Resp
 
 @router.post('/{attempt_id}/start', response_model=MyAttemptOut, summary='Начать попытку по личному QR-коду')
 async def start(attempt: WritableAttempt, payload: StartIn, db: Db) -> MyAttemptOut:
-    await service.start(db, attempt, payload.birth_date, personal=True)
+    await service.start(db, attempt, payload.birth_date, gender=payload.gender, personal=True)
     await db.commit()
     return attempt_out(attempt)
 

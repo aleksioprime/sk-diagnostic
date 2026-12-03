@@ -32,6 +32,7 @@ def _brief(attempt: Attempt) -> dict:
         'submitted_at': attempt.submitted_at,
         'is_open': service.assignment_is_open(assignment) and attempt.status != STATUS_SUBMITTED,
         'needs_birth_date': service.needs_birth_date(test) and attempt.birth_date is None,
+        'needs_gender': service.needs_gender(test) and attempt.gender is None,
     }
 
 
@@ -68,7 +69,7 @@ async def my_attempt(attempt_id: int, db: Db, user: CurrentUser) -> MyAttemptOut
 @router.post('/{attempt_id}/start', response_model=MyAttemptOut, summary='Начать или продолжить')
 async def start(attempt_id: int, payload: StartIn, db: Db, user: CurrentUser) -> MyAttemptOut:
     attempt = await service.my_attempt(db, user, attempt_id, lock=True)
-    await service.start(db, attempt, payload.birth_date)
+    await service.start(db, attempt, payload.birth_date, gender=payload.gender)
     await db.commit()
     await db.refresh(attempt, ['answers'])
     return attempt_out(attempt)

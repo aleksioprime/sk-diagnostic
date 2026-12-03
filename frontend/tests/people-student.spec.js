@@ -1,12 +1,13 @@
-import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createUser, fetchPersons, setPsychologist } from '@/api/people'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createUser, fetchPersons, fetchUsers, setPsychologist, updateUser } from '@/api/people'
 import { updatePerson } from '@/api/diagnostic'
-import PersonEditCard from '@/components/PersonEditCard.vue'
+import PersonEditDialog from '@/components/PersonEditDialog.vue'
 import PeopleView from '@/views/admin/PeopleView.vue'
 
+const route = { query: {} }
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: {} }),
+  useRoute: () => route,
   useRouter: () => ({ push: vi.fn() }),
 }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 1 } }) }))
@@ -27,10 +28,18 @@ vi.mock('@/api/people', () => ({
   updateUser: vi.fn(),
 }))
 
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
+  HTMLDialogElement.prototype.close ??= function () { this.open = false }
+})
+
+const activeDialog = () => new DOMWrapper(document.querySelector('dialog[open]'))
+
 async function openForm() {
   const wrapper = mount(PeopleView, { attachTo: document.body })
   await flushPromises()
-  const form = wrapper.findAll('form').find((f) => f.text().includes('Создать'))
+  await wrapper.findAll('button').find((button) => button.text() === 'Создать пользователя').trigger('click')
+  const form = activeDialog().get('form')
   const [email, , password] = form.findAll('input')
   await email.setValue('guest@example.org')
   await form.get('[aria-labelledby="new-user-role"]').trigger('click')
@@ -40,7 +49,10 @@ async function openForm() {
   return { wrapper, form, password }
 }
 
-afterEach(() => vi.clearAllMocks())
+afterEach(() => {
+  route.query = {}
+  vi.clearAllMocks()
+})
 
 it('назначает роль психолога персоне без учётной записи', async () => {
   fetchPersons.mockResolvedValueOnce({
@@ -50,7 +62,7 @@ it('назначает роль психолога персоне без учё�
   setPsychologist.mockResolvedValueOnce({ user_id: 14, is_psychologist: true })
   const wrapper = mount(PeopleView)
   await flushPromises()
-  const role = wrapper.findAll('[role="switch"]').find((item) => item.text() === 'Психолог')
+  const role = wrapper.findAll('[role="switch"]').find((item) => item.text() === 'Психолог: Сотрудник')
   expect(role.attributes('aria-checked')).toBe('false')
   await role.trigger('click')
   await flushPromises()
@@ -66,7 +78,7 @@ describe('новый ученик не из SkolStream', () => {
     await form.trigger('submit')
     await flushPromises()
     expect(createUser).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('Задайте пароль')
+    expect(form.text()).toContain('Задайте пароль')
     wrapper.unmount()
   })
 
@@ -81,34 +93,58 @@ describe('новый ученик не из SkolStream', () => {
   })
 })
 
+it('редактирует учётную запись в модальном окне', async () => {
+  route.query = { tab: 'users' }
+  const user = { id: 8, email: 'guest@example.org', is_active: true, is_superuser: false, person: null }
+  fetchUsers.mockResolvedValueOnce({ total: 1, items: [user] })
+  updateUser.mockResolvedValueOnce({ ...user, is_active: false })
+  const wrapper = mount(PeopleView)
+  await flushPromises()
+  await wrapper.get('button[aria-label="Редактировать пользователя: guest@example.org"]').trigger('click')
+  const dialog = activeDialog()
+  expect(dialog.get('h2').text()).toBe('Редактировать пользователя')
+  expect(dialog.get('input[type="email"]').element.readOnly).toBe(true)
+  await dialog.findAll('[role="switch"]').find((item) => item.text() === 'Доступ к сервису').trigger('click')
+  await dialog.get('form').trigger('submit')
+  await flushPromises()
+  expect(updateUser).toHaveBeenCalledWith(8, { is_active: false })
+  expect(wrapper.text()).toContain('Отключён')
+  expect(document.querySelector('dialog[open]')).toBeNull()
+  wrapper.unmount()
+})
+
 describe('редактирование человека не из SkolStream', () => {
   const byLabel = (wrapper, text) => wrapper.findAll('label').find((l) => l.text().startsWith(text)).element.control
 
   it('отправляет только изменённые поля и пароль', async () => {
-    const wrapper = mount(PersonEditCard, { props: { personId: 9 } })
+    const wrapper = mount(PersonEditDialog, { props: { personId: 9 } })
     await flushPromises()
-    expect(wrapper.text()).toContain('Пароль не задан')
-    const name = byLabel(wrapper, 'Имя')
+    const dialog = activeDialog()
+    expect(dialog.text()).toContain('Пароль ещё не задан')
+    const name = byLabel(dialog, 'Имя')
     name.value = 'Анна'
     name.dispatchEvent(new Event('input'))
-    const pass = byLabel(wrapper, 'Новый пароль')
+    const pass = byLabel(dialog, 'Новый пароль')
     pass.value = 'fixture-pass-123'
     pass.dispatchEvent(new Event('input'))
-    await wrapper.find('form').trigger('submit')
+    await dialog.get('form').trigger('submit')
     await flushPromises()
     expect(updatePerson).toHaveBeenCalledWith(9, { first_name: 'Анна', password: 'fixture-pass-123' })
     expect(wrapper.emitted('saved')).toHaveLength(1)
+    wrapper.unmount()
   })
 
   it('короткий пароль не отправляется', async () => {
-    const wrapper = mount(PersonEditCard, { props: { personId: 9 } })
+    const wrapper = mount(PersonEditDialog, { props: { personId: 9 } })
     await flushPromises()
-    const pass = byLabel(wrapper, 'Новый пароль')
+    const dialog = activeDialog()
+    const pass = byLabel(dialog, 'Новый пароль')
     pass.value = 'short'
     pass.dispatchEvent(new Event('input'))
-    await wrapper.find('form').trigger('submit')
+    await dialog.get('form').trigger('submit')
     await flushPromises()
     expect(updatePerson).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('не короче 8')
+    expect(dialog.text()).toContain('не короче 8')
+    wrapper.unmount()
   })
 })

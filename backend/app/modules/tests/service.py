@@ -500,7 +500,12 @@ def _input_without_attempt(test: Test, answers: list, birth_date: date | None = 
         id=0, last_name='Пример', first_name='Ученик', birth_date=birth_date or _sample_birth_date(), gender='female'
     )
     attempt = SimpleNamespace(
-        id=0, answers=answers, person=person, birth_date=person.birth_date, submitted_at=datetime.now(UTC)
+        id=0,
+        answers=answers,
+        person=person,
+        birth_date=person.birth_date,
+        gender=person.gender,
+        submitted_at=datetime.now(UTC),
     )
     return build_input(attempt, test)
 

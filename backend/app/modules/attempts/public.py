@@ -61,10 +61,6 @@ async def public_attempt(assignment: PublicAssignment, request: Request, db: Db)
 PublicAttempt = Annotated[Attempt, Depends(public_attempt)]
 
 
-def _needs_gender(assignment: Assignment) -> bool:
-    return assignment.test.code == 'motivation_learning'
-
-
 def _out(assignment: Assignment, attempt: Attempt | None) -> GuestAttemptOut:
     test = assignment.test
     data = (
@@ -79,13 +75,12 @@ def _out(assignment: Assignment, attempt: Attempt | None) -> GuestAttemptOut:
             'submitted_at': None,
             'is_open': service.assignment_is_open(assignment),
             'needs_birth_date': service.needs_birth_date(test),
+            'needs_gender': service.needs_gender(test),
             'questions': [question_out(q) for q in test.questions if q.is_active],
             'answers': [],
         }
     )
-    return GuestAttemptOut(
-        **data, guest_name_policy=assignment.guest_name_policy, needs_gender=_needs_gender(assignment)
-    )
+    return GuestAttemptOut(**data, guest_name_policy=assignment.guest_name_policy)
 
 
 @router.get('/{token}', response_model=GuestAttemptOut, summary='Открыть диагностику по ссылке')
@@ -125,17 +120,14 @@ async def start_guest_attempt(
         name = ' '.join(payload.full_name.split()) if assignment.guest_name_policy != 'hidden' else ''
         if assignment.guest_name_policy == 'required' and not name:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Укажите ФИО')
-        if _needs_gender(assignment) and not payload.gender:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, 'Укажите пол: он нужен для расчёта результата')
         attempt = Attempt(
             assignment=assignment,
             status=STATUS_ASSIGNED,
             guest_key_hash=_key_hash(key),
             guest_name=name or None,
-            guest_gender=payload.gender if _needs_gender(assignment) else None,
         )
         db.add(attempt)
-    await service.start(db, attempt, payload.birth_date)
+    await service.start(db, attempt, payload.birth_date, gender=payload.gender)
     await db.commit()
     await db.refresh(attempt, ['answers'])
     return _out(assignment, attempt)

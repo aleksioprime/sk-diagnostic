@@ -12,6 +12,7 @@ import AssignmentEditorsDialog from '@/components/AssignmentEditorsDialog.vue'
 import AssignmentParticipantPicker from '@/components/AssignmentParticipantPicker.vue'
 import PersonalQrDialog from '@/components/PersonalQrDialog.vue'
 import PrintPersonalQrDialog from '@/components/PrintPersonalQrDialog.vue'
+import { assignmentParticipants } from '@/utils/assignmentParticipants'
 import { STATUS_TITLES, STATUS_TONES, formatDateTime } from '@/utils/format'
 
 const props = defineProps({ id: { type: String, required: true } })
@@ -104,7 +105,7 @@ async function addParticipants() {
   error.value = ''
   notice.value = ''
   try {
-    assignment.value = await addStudents(props.id, selected.value.map((person) => person.person_id))
+    assignment.value = await addStudents(props.id, assignmentParticipants(selected.value))
     notice.value = `Добавлено участников: ${selected.value.length}`
     adding.value = false
   } catch (e) {
