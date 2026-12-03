@@ -89,14 +89,17 @@ const tile = (value) => ({ backgroundColor: COLOR_HEX[value.toLowerCase()] })
         </button>
       </div>
       <div v-if="rankedOptions.length" class="grid gap-2">
-        <p class="text-sm font-medium">Ваш порядок</p>
-        <ol class="flex flex-wrap gap-2">
-          <li v-for="(option, index) in rankedOptions" :key="option.id" class="flex items-center gap-1.5">
-            <span class="text-sm tabular-nums text-ink-muted">{{ index + 1 }}</span>
-            <span v-if="colors" class="size-9 rounded-lg" :style="tile(option.value)" aria-hidden="true" />
-            <span v-else class="rounded-control bg-brand-50 px-2 py-1 text-sm">{{ option.label }}</span>
-          </li>
-        </ol>
+        <template v-if="question.show_ranking_order !== false">
+          <p class="text-sm font-medium">Ваш порядок</p>
+          <ol class="flex flex-wrap gap-2">
+            <li v-for="(option, index) in rankedOptions" :key="option.id" class="flex items-center gap-1.5">
+              <span class="text-sm tabular-nums text-ink-muted">{{ index + 1 }}</span>
+              <span v-if="colors" class="size-9 rounded-lg" :style="tile(option.value)" aria-hidden="true" />
+              <span v-else class="rounded-control bg-brand-50 px-2 py-1 text-sm">{{ option.label }}</span>
+            </li>
+          </ol>
+        </template>
+        <p v-else-if="!remaining.length" class="text-sm text-ink-muted" role="status">Порядок полностью сформирован.</p>
         <button type="button" class="justify-self-start text-sm font-medium text-brand-700" :disabled="disabled" @click="set({ ranking: [] })">
           Начать заново
         </button>

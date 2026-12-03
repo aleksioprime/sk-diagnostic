@@ -45,6 +45,7 @@ export function newQuestion() {
     question_type: 'single_choice',
     is_required: true,
     is_random: false,
+    show_ranking_order: true,
     scale_id: null,
     options: starterOptions(),
   })
@@ -71,6 +72,7 @@ export function contentBody(content) {
       question_type: q.question_type,
       is_required: q.is_required,
       is_random: q.is_random,
+      show_ranking_order: q.show_ranking_order ?? true,
       scale_id: q.question_type === 'scale' ? q.scale_id : null,
       options: hasOptions(q.question_type) ? q.options.map(optionBody) : [],
     })),

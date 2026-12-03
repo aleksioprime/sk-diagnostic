@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.assignments.service import summary
 from app.modules.attempts.models import Assignment
 from app.modules.attempts.scoring_input import build_input
-from app.modules.tests.models import Option, Question, Scale, ScaleOption, Test
+from app.modules.tests.models import Option, Question, Scale, ScaleOption, Test, default_show_ranking_order
 from app.modules.tests.schemas import (
     ContentIn,
     ContentOut,
@@ -110,6 +110,11 @@ async def import_test(db: AsyncSession, file: TestFile, replace: bool) -> Test:
             question_type=q.question_type,
             is_required=q.is_required,
             is_random=q.is_random,
+            show_ranking_order=(
+                default_show_ranking_order(file.code, q.question_type)
+                if q.show_ranking_order is None
+                else q.show_ranking_order
+            ),
             min_selections=q.min_selections,
             max_selections=q.max_selections,
             scale=scales[q.scale] if q.scale else None,
@@ -161,6 +166,7 @@ def export_test(test: Test) -> dict:
                 'question_type': q.question_type,
                 'is_required': q.is_required,
                 'is_random': q.is_random,
+                'show_ranking_order': q.show_ranking_order,
                 'min_selections': q.min_selections,
                 'max_selections': q.max_selections,
                 'scale': _scale_code(q.scale) if q.scale else None,
@@ -233,6 +239,7 @@ async def copy_test(db: AsyncSession, source: Test, body: TestCreateIn) -> Test:
                 question_type=q.question_type,
                 is_required=q.is_required,
                 is_random=q.is_random,
+                show_ranking_order=q.show_ranking_order,
                 min_selections=q.min_selections,
                 max_selections=q.max_selections,
                 scale=copied_scale(q.scale) if q.scale else None,
@@ -257,7 +264,7 @@ async def copy_test(db: AsyncSession, source: Test, body: TestCreateIn) -> Test:
 async def lock_reason(db: AsyncSession, test: Test) -> str | None:
     """Почему нельзя менять состав и баллы: от них зависят ответы учеников и расчёт."""
     if await assignments_count(db, test.id):
-        return 'Методику уже выдавали классам: можно менять только тексты, чтобы результаты остались сопоставимы.'
+        return 'Методику уже выдавали: можно менять тексты и показ выбранного порядка.'
     return None
 
 
@@ -318,6 +325,7 @@ async def content(db: AsyncSession, test: Test) -> ContentOut:
                 question_type=q.question_type,
                 is_required=q.is_required,
                 is_random=q.is_random,
+                show_ranking_order=q.show_ranking_order,
                 scale_id=q.scale_id,
                 options=_options_out(q.options),
             )
@@ -374,7 +382,7 @@ def _check_question(new: QuestionIn, number: int, previous: Question | None, sca
         raise _bad(f'{place}: добавьте варианты ответа')
 
 
-def _apply_question_texts(test: Test, body: ContentIn) -> None:
+def _update_issued_questions(test: Test, body: ContentIn) -> None:
     existing = _active_sorted(test.questions)
     if [q.id for q in body.questions] != [q.id for q in existing]:
         raise _locked('состав и порядок вопросов менять нельзя')
@@ -389,6 +397,8 @@ def _apply_question_texts(test: Test, body: ContentIn) -> None:
         ):
             raise _locked(f'{place} — тип, шкалу, код и обязательность менять нельзя')
         question.text, question.description = new.text, new.description
+        if new.show_ranking_order is not None:
+            question.show_ranking_order = new.show_ranking_order
         _apply_option_texts(_active_sorted(question.options), new.options, place)
 
 
@@ -408,6 +418,8 @@ async def _sync_questions(db: AsyncSession, test: Test, body: ContentIn) -> None
         question.text, question.description = new.text, new.description
         question.question_type = new.question_type
         question.is_required, question.is_random = new.is_required, new.is_random
+        if new.show_ranking_order is not None:
+            question.show_ranking_order = new.show_ranking_order
         question.scale_id = new.scale_id if new.question_type == 'scale' else None
         options = new.options if new.question_type in CHOICE_TYPES else []
         _sync_options(question, options, Option, f'Вопрос {number}')
@@ -418,7 +430,7 @@ async def _sync_questions(db: AsyncSession, test: Test, body: ContentIn) -> None
 async def save_content(db: AsyncSession, test: Test, body: ContentIn) -> None:
     test.title, test.description, test.is_sequential = body.title, body.description, body.is_sequential
     if await lock_reason(db, test):
-        _apply_question_texts(test, body)
+        _update_issued_questions(test, body)
     else:
         await _sync_questions(db, test, body)
     await db.flush()

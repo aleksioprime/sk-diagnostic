@@ -2,7 +2,8 @@
 
 from sk_common.testing import login_as
 
-from tests.helpers import login_psychologist, motivation_test, school_class
+from tests.conftest import other_client
+from tests.helpers import login_psychologist, login_student, motivation_test, ranking_test, school_class
 
 BASE = '/api/v1/admin/tests'
 SCRIPT = 'return { total: data.answers.length, summary: { Ответов: data.answers.length } }'
@@ -150,6 +151,40 @@ async def test_former_builtin_is_edited_like_any_other(db, redis_clean, client):
     detail = (await client.get(f'{BASE}/{test.id}')).json()
     assert detail['scoring'] == 'script' and detail['needs_birth_date'] is True
     assert (await client.put(f'{BASE}/{test.id}/script', json={'script': 'return { a: 1 }'})).status_code == 200
+
+
+async def test_ranking_visibility_can_change_after_assignment(db, redis_clean, client):
+    await _admin(db, client)
+    test = await ranking_test(db)
+    study_class, students = await school_class(db, students=1)
+    assignment = await client.post('/api/v1/assignments', json={'test_id': test.id, 'class_id': study_class.id})
+    assert assignment.status_code == 201
+
+    url = f'{BASE}/{test.id}/content'
+    content = (await client.get(url)).json()
+    question = content['questions'][0]
+    assert content['mode'] == 'text' and question['show_ranking_order'] is True
+    question['show_ranking_order'] = False
+    saved = await client.put(url, json=_body(content))
+    assert saved.status_code == 200 and saved.json()['questions'] == [question]
+
+    question.pop('show_ranking_order')
+    saved = await client.put(url, json=_body(content))
+    assert saved.status_code == 200 and saved.json()['questions'][0]['show_ranking_order'] is False
+
+    async with other_client(client) as pupil:
+        await login_student(db, pupil, students[0])
+        attempt = (await pupil.get('/api/v1/my/attempts')).json()[0]
+        questions = (await pupil.get(f'/api/v1/my/attempts/{attempt["id"]}')).json()['questions']
+        assert questions[0]['show_ranking_order'] is False
+
+    exported = (await client.get(f'{BASE}/{test.id}/export')).json()
+    assert exported['questions'][0]['show_ranking_order'] is False
+    exported['code'] = 'colors_imported'
+    imported = await client.post(f'{BASE}/import', json={'test': exported})
+    assert imported.status_code == 201
+    copied = (await client.get(f'{BASE}/{imported.json()["id"]}/content')).json()
+    assert copied['questions'][0]['show_ranking_order'] is False
 
 
 async def test_scale_shared_with_other_test_is_protected(db, redis_clean, client):
