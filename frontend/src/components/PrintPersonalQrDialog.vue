@@ -98,7 +98,7 @@ async function print() {
     </template>
     <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
     <div class="flex flex-wrap gap-2">
-      <UiButton v-if="cards.length" variant="primary" :loading="busy === 'print'" @click="print">Распечатать</UiButton>
+      <UiButton v-if="cards.length" variant="primary" icon="printer" :loading="busy === 'print'" @click="print">Распечатать</UiButton>
       <UiButton v-else-if="!batch || batch.codes.length" variant="primary" :loading="busy === 'prepare'" @click="prepare">Подготовить коды</UiButton>
       <UiButton :disabled="!!busy" @click="open = false">Закрыть</UiButton>
     </div>

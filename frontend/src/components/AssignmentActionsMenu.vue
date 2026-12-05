@@ -1,6 +1,6 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
-import { UiButton } from 'sk-ui'
+import { UiButton, UiIcon } from 'sk-ui'
 
 const props = defineProps({
   exportUrl: { type: String, required: true },
@@ -14,7 +14,7 @@ const menu = ref(null)
 const open = ref(false)
 const above = ref(false)
 const maxHeight = ref(288)
-const itemClass = 'flex min-h-9 w-full items-center rounded-control px-3 py-1.5 text-left text-sm hover:bg-brand-50'
+const itemClass = 'flex min-h-9 w-full items-center gap-2 rounded-control px-3 py-1.5 text-left text-sm hover:bg-brand-50'
 
 function trigger() {
   return root.value?.querySelector('button')
@@ -97,10 +97,10 @@ onBeforeUnmount(() => {
       @keydown.esc.stop.prevent="close(true)" @keydown.down.prevent="move($event, 1)" @keydown.up.prevent="move($event, -1)"
       @keydown.home.prevent="items()[0]?.focus()" @keydown.end.prevent="items().at(-1)?.focus()"
     >
-      <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('qr')">QR-код для входа</button>
-      <a :href="exportUrl" role="menuitem" tabindex="-1" :class="itemClass" @click="close(true)">Скачать Excel</a>
-      <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('recalculate')">Пересчитать</button>
-      <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('editors')">Редакторы выдачи</button>
+      <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('qr')"><UiIcon name="qr-code" />QR-код для входа</button>
+      <a :href="exportUrl" role="menuitem" tabindex="-1" :class="itemClass" @click="close(true)"><UiIcon name="download" />Скачать Excel</a>
+      <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('recalculate')"><UiIcon name="refresh" />Пересчитать</button>
+      <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('editors')"><UiIcon name="pencil" />Редакторы выдачи</button>
       <button type="button" role="menuitem" tabindex="-1" :class="itemClass" @click="choose('toggle')">
         {{ active ? 'Закрыть выдачу' : 'Открыть снова' }}
       </button>

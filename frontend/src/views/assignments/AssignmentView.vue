@@ -227,11 +227,11 @@ async function saveBirthDate() {
         <h2 class="text-lg font-semibold">{{ participantLabel }}</h2>
         <UiCopyField v-if="publicUrl" :value="publicUrl" variant="link" label="Ссылка на диагностику" />
         <div v-else class="flex flex-wrap gap-2">
-          <UiButton v-if="canPrintQr" :disabled="!!busy" @click="printQrOpen = true">Распечатать личные QR-коды</UiButton>
-          <UiButton v-if="assignment.class_id" :disabled="!!busy" :loading="busy === 'sync'" @click="sync">
+          <UiButton v-if="canPrintQr" icon="printer" :disabled="!!busy" @click="printQrOpen = true">Распечатать личные QR-коды</UiButton>
+          <UiButton v-if="assignment.class_id" icon="refresh" :disabled="!!busy" :loading="busy === 'sync'" @click="sync">
             Синхронизировать класс
           </UiButton>
-          <UiButton :disabled="!!busy" @click="openPicker">Добавить участников</UiButton>
+          <UiButton icon="plus" :disabled="!!busy" @click="openPicker">Добавить участников</UiButton>
         </div>
       </div>
 
@@ -301,12 +301,8 @@ async function saveBirthDate() {
             <UiButton
               v-if="attempt.student.person_id && (attempt.has_personal_access || (assignmentOpen && attempt.status !== 'submitted'))"
               size="sm" class="w-8 px-0!" :disabled="!!busy"
-              :aria-label="`Личный QR-код: ${attempt.student.full_name}`" title="Личный QR-код" @click="showPersonalQr(attempt)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-4" aria-hidden="true">
-                <path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h3v3h-3zm4 4h3v3h-3zm0-4h3m-7 7h2" />
-              </svg>
-            </UiButton>
+              icon="qr-code" :aria-label="`Личный QR-код: ${attempt.student.full_name}`" title="Личный QR-код" @click="showPersonalQr(attempt)"
+            />
             <UiButton
               size="sm" variant="danger-outline" class="w-8 px-0!" :disabled="!!busy"
               :aria-label="`Удалить попытку: ${attempt.student.full_name}`" title="Удалить попытку" @click="removal = attempt"
