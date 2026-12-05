@@ -1,6 +1,7 @@
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { createUser, fetchPersons, fetchUsers, setPsychologist, updateUser } from '@/api/people'
+import { SyncStatusBadge, UiIcon } from 'sk-ui'
+import { createUser, fetchPersons, fetchSyncRuns, fetchUsers, setPsychologist, updateUser } from '@/api/people'
 import { updatePerson } from '@/api/diagnostic'
 import PersonEditDialog from '@/components/PersonEditDialog.vue'
 import PeopleView from '@/views/admin/PeopleView.vue'
@@ -52,6 +53,23 @@ async function openForm() {
 afterEach(() => {
   route.query = {}
   vi.clearAllMocks()
+})
+
+it('показывает состояния синхронизации из API со значками', async () => {
+  fetchSyncRuns.mockResolvedValueOnce([
+    { id: 1, status: 'running', started_at: '2026-12-05T09:00:00Z', mode: 'full' },
+    { id: 2, status: 'success', started_at: '2026-12-05T08:00:00Z', mode: 'full', stats: { persons: 3 } },
+    { id: 3, status: 'failed', started_at: '2026-12-05T07:00:00Z', mode: 'full', error: 'Ошибка синхронизации' },
+  ])
+  const wrapper = mount(PeopleView)
+  await flushPromises()
+  const badges = wrapper.findAllComponents(SyncStatusBadge)
+  expect(badges.map((badge) => [badge.text(), badge.getComponent(UiIcon).props('name')])).toEqual([
+    ['идёт', 'refresh'], ['завершена', 'circle-check'], ['ошибка', 'circle-alert'],
+  ])
+  expect(wrapper.text()).toContain('людей 3')
+  expect(wrapper.text()).toContain('Ошибка синхронизации')
+  wrapper.unmount()
 })
 
 it('назначает роль психолога персоне без учётной записи', async () => {

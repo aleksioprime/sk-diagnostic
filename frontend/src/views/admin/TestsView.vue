@@ -205,8 +205,8 @@ async function remove() {
           <UiBadge :tone="SCORING[test.scoring].tone">{{ SCORING[test.scoring].label }}</UiBadge>
           <UiBadge v-if="!test.is_active" tone="danger">Отключена</UiBadge>
           <div class="flex flex-wrap gap-2">
-            <UiButton size="sm" @click="startNew(test)">Копировать</UiButton>
-            <UiButton size="sm" @click="download(test)">Скачать JSON</UiButton>
+            <UiButton size="sm" icon="copy" @click="startNew(test)">Копировать</UiButton>
+            <UiButton size="sm" icon="download" @click="download(test)">Скачать JSON</UiButton>
             <UiButton size="sm" @click="toggle(test)">{{ test.is_active ? 'Отключить' : 'Включить' }}</UiButton>
             <UiButton v-if="!test.assignments_count" size="sm" variant="danger-outline" @click="toDelete = test">Удалить</UiButton>
           </div>
